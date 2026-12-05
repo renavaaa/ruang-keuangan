@@ -1,0 +1,10 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+process.env.TOKEN_ENCRYPTION_KEY='01'.repeat(32);
+process.env.APP_ORIGIN='https://ruang-keuangan-nu.vercel.app';
+const c=require('../server/core');
+const {allowed}=require('../api/google');
+test('encryption roundtrip and tamper rejection',()=>{const cipher=c.encrypt('private-refresh-token');assert.equal(c.decrypt(cipher),'private-refresh-token');const parts=cipher.split('.');parts[1]=Buffer.from('tampered').toString('base64url');assert.throws(()=>c.decrypt(parts.join('.')));});
+test('sessions use secure host-only cookies',()=>{const cookie=c.cookie('__Host-ruang','test',30);for(const flag of ['HttpOnly','Secure','SameSite=Lax','Path=/'])assert.ok(cookie.includes(flag));assert.ok(!cookie.includes('Domain='));assert.equal(c.hash('token').length,64);});
+test('mutations require exact app origin',()=>{assert.doesNotThrow(()=>c.post({method:'POST',headers:{origin:process.env.APP_ORIGIN}}));assert.throws(()=>c.post({method:'POST',headers:{origin:'https://other.example'}}));assert.throws(()=>c.post({method:'GET',headers:{origin:process.env.APP_ORIGIN}}));});
+test('Google adapter only accepts expected APIs',()=>{assert.equal(allowed(new URL('https://sheets.googleapis.com/v4/spreadsheets/id/values/RuangData!A2'),'GET'),true);assert.equal(allowed(new URL('https://example.com/v4/spreadsheets'),'POST'),false);assert.equal(allowed(new URL('https://www.googleapis.com/drive/v3/files/id'),'DELETE'),false);});

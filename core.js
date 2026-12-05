@@ -1,0 +1,16 @@
+const crypto = require('node:crypto');
+const env = name => { const v=process.env[name]; if(!v) throw new Error('Konfigurasi server belum lengkap: '+name); return v; };
+const origin=()=>new URL(env('APP_ORIGIN')).origin;
+function encrypt(value){const key=Buffer.from(env('TOKEN_ENCRYPTION_KEY'),'hex');if(key.length!==32)throw new Error('Kunci enkripsi tidak valid');const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key,iv);return [iv, c.update(value,'utf8'),c.final(),c.getAuthTag()].map(b=>b.toString('base64url')).join('.');}
+function decrypt(value){const [iv,data,end,tag]=value.split('.').map(s=>Buffer.from(s,'base64url'));const c=crypto.createDecipheriv('aes-256-gcm',Buffer.from(env('TOKEN_ENCRYPTION_KEY'),'hex'),iv);c.setAuthTag(tag);return Buffer.concat([c.update(Buffer.concat([data,end])),c.final()]).toString();}
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const random=()=>crypto.randomBytes(32).toString('base64url');
+function cookies(req){return Object.fromEntries((req.headers.cookie||'').split(';').filter(s=>s.includes('=')).map(s=>{const i=s.indexOf('=');return [s.slice(0,i).trim(),s.slice(i+1)];}));}
+function cookie(name,value,seconds){return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${seconds}`;}
+function json(res,status,data){res.setHeader('Cache-Control','no-store');res.status(status).json(data);}
+async function db(path,method='GET',body,prefer){const r=await fetch(env('SUPABASE_URL')+'/rest/v1/'+path,{method,headers:{apikey:env('SUPABASE_SERVER_KEY'),Authorization:'Bearer '+env('SUPABASE_SERVER_KEY'),'Content-Type':'application/json',...(prefer?{Prefer:prefer}:{})},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw new Error('Database sesi tidak dapat diakses');return r.status===204?null:r.text().then(t=>t?JSON.parse(t):null);}
+async function session(req){const token=cookies(req)['__Host-ruang'];if(!token)return null;const rows=await db('app_sessions?token_hash=eq.'+hash(token)+'&expires_at=gt.'+encodeURIComponent(new Date().toISOString())+'&select=google_sub');if(!rows?.length)return null;const users=await db('google_connections?google_sub=eq.'+encodeURIComponent(rows[0].google_sub)+'&select=*');return users?.[0]||null;}
+function post(req){if(req.method!=='POST'){const e=new Error('Metode tidak diizinkan');e.status=405;throw e;}if(req.headers.origin!==origin()){const e=new Error('Asal permintaan tidak diizinkan');e.status=403;throw e;}}
+async function refresh(user){const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({client_id:env('GOOGLE_CLIENT_ID'),client_secret:env('GOOGLE_CLIENT_SECRET'),refresh_token:decrypt(user.refresh_token_encrypted),grant_type:'refresh_token'})});const d=await r.json();if(!r.ok){const e=new Error('Izin Google perlu diperbarui. Hubungkan Google lagi.');e.status=401;throw e;}return d.access_token;}
+function handler(fn){return async(req,res)=>{res.setHeader('Cache-Control','no-store');try{await fn(req,res);}catch(e){json(res,e.status||500,{error:e.status?e.message:'Operasi server gagal. Periksa konfigurasi layanan dan coba lagi.'});}};}
+module.exports={env,origin,encrypt,decrypt,hash,random,cookies,cookie,json,db,session,post,refresh,handler};

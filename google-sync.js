@@ -1,6 +1,5 @@
 (() => {
-  const CLIENT = '506456817315-d6frh7b9216l05hib2pqj1vlm00sq482.apps.googleusercontent.com';
-  let token = '', expires = 0, file = '', baseline = '', busy = false, connected = false;
+  let file = '', baseline = '', busy = false, connected = false;
   const panel = document.createElement('section');
   panel.className = 'card section-space';
   panel.innerHTML = '<h2>Penyimpanan Google Sheets</h2><p id="sync-status" class="muted" role="status">Belum terhubung. Data saat ini adalah demo.</p><div class="quick-actions"><button class="primary" id="google-connect">Hubungkan Google</button><button class="secondary" id="google-save" disabled>Simpan ke Sheets</button><button class="secondary" id="google-load" disabled>Muat ulang</button></div><button class="text-button" id="google-disconnect" hidden>Putuskan sesi</button><p class="small muted">Simpan secara manual setelah mengedit. Hindari mengedit bersamaan di dua perangkat. Token hanya berlaku selama sesi; sambungkan ulang bila kedaluwarsa.</p>';
@@ -13,10 +12,9 @@
   const serial = () => JSON.stringify({version:1,transactions,goals,stocks});
   function buttons(){connect.disabled=busy;save.disabled=load.disabled=busy||!connected;disconnect.hidden=!connected;}
   async function api(url,options={}){
-    if(!token || Date.now()>=expires)throw new Error('Sesi Google kedaluwarsa. Klik Hubungkan Google lagi.');
-    const r=await fetch(url,{...options,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',...options.headers}});
+    const r=await fetch('/api/google',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,method:options.method||'GET',body:options.body?JSON.parse(options.body):undefined})});
     const data=await r.json();
-    if(!r.ok)throw new Error(data.error?.message||`Google API: ${r.status}`);
+    if(!r.ok)throw new Error(typeof data.error==='string'?data.error:(data.error?.message||`Google API: ${r.status}`));
     return data;
   }
   const sheetURL=()=>`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(file)}`;
@@ -86,15 +84,17 @@
     status.textContent='Terhubung. Data dimuat; perubahan berikutnya perlu disimpan manual.';
     disconnect.hidden=false;
   }
-  connect.onclick=()=>{
-    if(!window.google?.accounts?.oauth2){status.textContent='Layanan Google belum dimuat. Periksa internet lalu coba lagi.';return;}
-    if(connected&&!confirm('Menyambungkan ulang akan memuat data cloud dan membuang perubahan yang belum disimpan. Lanjutkan?'))return;
-    google.accounts.oauth2.initTokenClient({client_id:CLIENT,scope:'https://www.googleapis.com/auth/drive.file',callback:response=>{
-      if(response.error){status.textContent='Google: '+response.error;return;}
-      token=response.access_token;expires=Date.now()+(Number(response.expires_in)-60)*1000;
-      run(async()=>{connected=false;status.textContent='Mencari spreadsheet…';file=await findFile();let raw=await read();if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[]});apply(raw);markConnected();});
-    },error_callback:()=>{status.textContent='Login dibatalkan atau popup tidak dapat dibuka.';}}).requestAccessToken({prompt:'select_account'});
-  };
+  connect.onclick=()=>{if(connected&&serial()!==baseline&&!confirm('Ada perubahan belum disimpan. Lanjutkan login ulang?'))return;location.assign('/api/auth/login');};
+  panel.querySelector('p.small').textContent='Simpan setelah mengedit. Sesi dipulihkan setelah refresh. Jangan mengedit bersamaan di dua perangkat.';
+  async function restore(){
+    const r=await fetch('/api/auth/session',{cache:'no-store'});
+    if(!r.ok)throw new Error('Backend sesi belum tersedia. Periksa deployment dan konfigurasi server.');
+    const session=await r.json();if(!session.authenticated)return;
+    status.textContent='Memuat spreadsheet untuk '+session.email+'…';
+    file=await findFile();let raw=await read();if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[]});apply(raw);markConnected();
+    status.textContent='Terhubung sebagai '+session.email+'. Data berhasil dimuat.';
+  }
+  run(restore);
   save.onclick=()=>run(async()=>{
     status.textContent='Memeriksa perubahan di cloud…';const remote=await read();
     const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[]});
@@ -103,6 +103,6 @@
     status.textContent='Tersimpan di Google Sheets pada '+new Date().toLocaleTimeString('id-ID')+'.';
   });
   load.onclick=()=>{if(!confirm('Buang perubahan lokal yang belum disimpan dan muat ulang dari Google Sheets?'))return;run(async()=>{const raw=await read();if(!raw)throw new Error('Cloud masih kosong. Simpan terlebih dahulu.');apply(raw);status.textContent='Data terbaru berhasil dimuat.';});};
-  disconnect.onclick=()=>{if(!confirm('Putuskan sesi? Perubahan yang belum disimpan akan hilang.'))return;token='';file='';connected=false;transactions=[];goals=[];stocks=[];location.reload();};
+  disconnect.onclick=()=>{if(!confirm('Keluar dari perangkat ini? Perubahan yang belum disimpan akan hilang.'))return;run(async()=>{const r=await fetch('/api/auth/logout',{method:'POST'});if(!r.ok)throw new Error('Logout gagal. Coba lagi.');connected=false;location.reload();});};
   window.addEventListener('beforeunload',e=>{if(connected&&serial()!==baseline){e.preventDefault();e.returnValue='';}});
 })();
