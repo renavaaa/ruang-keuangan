@@ -9,7 +9,9 @@
   const save = panel.querySelector('#google-save');
   const load = panel.querySelector('#google-load');
   const disconnect = panel.querySelector('#google-disconnect');
-  const serial = () => JSON.stringify({version:1,transactions,goals,stocks});
+  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance});
+  // Normalizes older snapshots that predate openingBalance so comparisons stay stable.
+  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0}); } catch { return raw; } };
   function buttons(){connect.disabled=busy;save.disabled=load.disabled=busy||!connected;disconnect.hidden=!connected;}
   async function api(url,options={}){
     const r=await fetch('/api/google',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,method:options.method||'GET',body:options.body?JSON.parse(options.body):undefined})});
@@ -24,9 +26,10 @@
     if(d.version!==1 || !['transactions','goals','stocks'].every(k=>Array.isArray(d[k])))throw new Error('Format spreadsheet tidak dikenali. Data lokal tidak diubah.');
     const number=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
     if(!d.transactions.every(t=>number(t.id)&&number(t.amount)&&typeof t.name==='string'&&typeof t.category==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.date)&&['income','expense'].includes(t.type)) || !d.goals.every(g=>number(g.id)&&typeof g.name==='string'&&number(g.target)&&g.target>0&&number(g.saved)) || !d.stocks.every(s=>number(s.id)&&/^[A-Z]{4}$/.test(s.code)&&number(s.lots)&&s.lots>0&&number(s.price)&&number(s.last)&&number(s.fee)))throw new Error('Isi data tidak valid. Spreadsheet tidak dimuat.');
+    if(d.openingBalance!==undefined && !number(d.openingBalance))throw new Error('Saldo awal tidak valid. Spreadsheet tidak dimuat.');
     return d;
   }
-  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;baseline=raw;render();}
+  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;baseline=serial();render();}
   async function write(raw){
     // A compact initial snapshot; cap below the Sheets per-cell character limit.
     if(raw.length>45000)throw new Error('Batas penyimpanan versi awal tercapai. Ekspor data sebelum menambah transaksi.');
@@ -80,7 +83,7 @@
   function markConnected(){
     connected=true;
     document.querySelector('.demo-tag').textContent='GOOGLE SHEETS';
-    document.querySelector('main > aside.demo').textContent='Data Google Sheets · Gunakan Simpan ke Sheets setelah perubahan. Saldo awal kas masih Rp5 juta bawaan prototipe; belum mendukung saldo rekening riil.';
+    document.querySelector('main > aside.demo').textContent='Data Google Sheets · Gunakan Simpan ke Sheets setelah perubahan. Atur saldo awal dari beranda.';
     status.textContent='Terhubung. Data dimuat; perubahan berikutnya perlu disimpan manual.';
     disconnect.hidden=false;
   }
@@ -91,14 +94,14 @@
     if(!r.ok)throw new Error('Backend sesi belum tersedia. Periksa deployment dan konfigurasi server.');
     const session=await r.json();if(!session.authenticated)return;
     status.textContent='Memuat spreadsheet untuk '+session.email+'…';
-    file=await findFile();let raw=await read();if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[]});apply(raw);markConnected();
+    file=await findFile();let raw=await read();if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});apply(raw);markConnected();
     status.textContent='Terhubung sebagai '+session.email+'. Data berhasil dimuat.';
   }
   run(restore);
   save.onclick=()=>run(async()=>{
     status.textContent='Memeriksa perubahan di cloud…';const remote=await read();
-    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[]});
-    if(remote!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
+    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});
+    if(norm(remote)!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
     const snapshot=serial();await write(snapshot);baseline=snapshot;
     status.textContent='Tersimpan di Google Sheets pada '+new Date().toLocaleTimeString('id-ID')+'.';
   });
