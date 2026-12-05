@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kebijakan Privasi — Ruang</title>
+<style>
+  :root{--bg:#f5f7f8;--surface:#fff;--text:#12211d;--muted:#5b6b66;--accent:#123f34;--border:#dde5e2}
+  @media (prefers-color-scheme: dark){:root{--bg:#0e1513;--surface:#141d1a;--text:#e8efec;--muted:#9fb0aa;--accent:#8fd6c0;--border:#243330}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  main{max-width:720px;margin:0 auto;padding:40px 22px 64px}
+  .brand{font-weight:800;font-size:26px;letter-spacing:-1px;color:var(--accent);text-decoration:none}
+  .brand span{font-size:12px;margin-left:4px}
+  h1{font-size:clamp(28px,6vw,40px);letter-spacing:-1px;margin:28px 0 8px}
+  h2{font-size:18px;margin:32px 0 8px}
+  .muted{color:var(--muted)}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:22px 24px;margin:22px 0}
+  ul{padding-left:22px}
+  li{margin:6px 0}
+  a{color:var(--accent)}
+  code{background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:1px 5px;font-size:14px}
+  footer{margin-top:40px;font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="./">ruang<span>●</span></a>
+  <h1>Kebijakan Privasi</h1>
+  <p class="muted">Terakhir diperbarui: 5 Desember 2026</p>
+
+  <div class="card">
+    <strong>Ringkasnya:</strong> Ruang hanya meminta akses ke file Google Sheets yang dibuat atau dibuka oleh aplikasi ini. Data keuanganmu disimpan di Google Drive milikmu sendiri, bukan di server kami.
+  </div>
+
+  <h2>1. Data yang diakses</h2>
+  <p>Saat kamu menghubungkan akun Google, Ruang mengakses:</p>
+  <ul>
+    <li><strong>Alamat email</strong> — untuk menampilkan akun yang terhubung dan mengelola sesi.</li>
+    <li><strong>File spreadsheet yang dibuat aplikasi</strong> — untuk menyimpan dan memuat data keuanganmu melalui scope <code>drive.file</code>. Ruang tidak dapat melihat file lain di Drive-mu.</li>
+  </ul>
+
+  <h2>2. Cara data disimpan</h2>
+  <ul>
+    <li><strong>Data keuangan</strong> (transaksi, tabungan, saham, saldo awal) disimpan di spreadsheet Google Sheets di Drive-mu.</li>
+    <li><strong>Sesi aplikasi</strong> disimpan di basis data sesi (Supabase) dalam bentuk hash token.</li>
+    <li><strong>Refresh token Google</strong> disimpan terenkripsi (AES-256-GCM) dan hanya dipakai server untuk mengakses Sheets atas namamu.</li>
+  </ul>
+
+  <h2>3. Berbagi data</h2>
+  <p>Ruang tidak menjual, menyewakan, atau membagikan data keuanganmu kepada pihak ketiga. Data hanya dikirim ke Google API seperlunya untuk membaca dan menulis spreadsheet yang kamu hubungkan.</p>
+
+  <h2>4. Keamanan</h2>
+  <p>Akses ke API memakai HTTPS. Token sesi disimpan sebagai hash, dan refresh token dienkripsi. Kamu dapat memutus sesi kapan saja lewat tombol <em>Putuskan sesi</em> di aplikasi.</p>
+
+  <h2>5. Hak dan kendali kamu</h2>
+  <ul>
+    <li>Mencabut akses kapan saja di <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Google Account → Keamanan → Akses pihak ketiga</a>.</li>
+    <li>Menghapus data dengan menghapus spreadsheet Ruang di Google Drive.</li>
+    <li>Mengakhiri sesi aplikasi dengan tombol <em>Putuskan sesi</em>.</li>
+  </ul>
+
+  <h2>6. Kontak</h2>
+  <p>Pertanyaan tentang privasi dapat disampaikan kepada pemilik aplikasi Ruang melalui akun Google yang digunakan untuk menghubungkan aplikasi ini.</p>
+
+  <footer>Ruang — catatan keuangan pribadi. <a href="./">Kembali ke aplikasi</a></footer>
+</main>
+</body>
+</html>
