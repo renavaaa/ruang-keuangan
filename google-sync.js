@@ -1,18 +1,23 @@
 (() => {
-  let file = '', baseline = '', busy = false, connected = false;
+  let file = '', baseline = '', busy = false, connected = false, email = '', lastSaved = '';
+  const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // Onboarding panel: only visible while Google is not connected.
   const panel = document.createElement('section');
   panel.className = 'card section-space';
-  panel.innerHTML = '<h2>Penyimpanan Google Sheets</h2><p id="sync-status" class="muted" role="status">Belum terhubung. Data saat ini adalah demo.</p><div class="quick-actions"><button class="primary" id="google-connect">Hubungkan Google</button><button class="secondary" id="google-save" disabled>Simpan ke Sheets</button><button class="secondary" id="google-load" disabled>Muat ulang</button></div><button class="text-button" id="google-disconnect" hidden>Putuskan sesi</button><p class="small muted">Simpan secara manual setelah mengedit. Hindari mengedit bersamaan di dua perangkat. Token hanya berlaku selama sesi; sambungkan ulang bila kedaluwarsa.</p>';
+  panel.hidden = true;
+  panel.innerHTML = '<h2>Simpan di Google Sheets</h2><p id="sync-status" class="muted" role="status">Belum terhubung. Data saat ini adalah demo.</p><div class="quick-actions"><button class="primary" id="google-connect">Hubungkan Google</button></div><p class="small muted">Data keuanganmu disimpan di spreadsheet pribadi pada Drive-mu. Aplikasi hanya mengakses file yang dibuatnya sendiri.</p>';
   document.querySelector('.workspace-label').before(panel);
   const status = panel.querySelector('#sync-status');
   const connect = panel.querySelector('#google-connect');
-  const save = panel.querySelector('#google-save');
-  const load = panel.querySelector('#google-load');
-  const disconnect = panel.querySelector('#google-disconnect');
+
   const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance});
   // Normalizes older snapshots that predate openingBalance so comparisons stay stable.
   const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0}); } catch { return raw; } };
-  function buttons(){connect.disabled=busy;save.disabled=load.disabled=busy||!connected;disconnect.hidden=!connected;}
+
+  function setStatus(message){status.textContent=message;const el=document.querySelector('#conn-status');if(el)el.textContent=message;}
+  function buttons(){connect.disabled=busy;['#conn-save','#conn-load'].forEach(sel=>{const b=document.querySelector(sel);if(b)b.disabled=busy;});}
+
   async function api(url,options={}){
     const r=await fetch('/api/google',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,method:options.method||'GET',body:options.body?JSON.parse(options.body):undefined})});
     const data=await r.json();
@@ -79,33 +84,80 @@
     await api('https://www.googleapis.com/drive/v3/files/'+created.spreadsheetId,{method:'PATCH',body:JSON.stringify({appProperties:{ruangApp:'personal-v1'}})});
     return created.spreadsheetId;
   }
-  async function run(action){if(busy)return;busy=true;buttons();try{await action();}catch(e){status.textContent='Gagal: '+e.message;}finally{busy=false;buttons();}}
-  function markConnected(){
-    connected=true;
-    document.querySelector('.demo-tag').textContent='GOOGLE SHEETS';
-    document.querySelector('main > aside.demo').textContent='Data Google Sheets · Gunakan Simpan ke Sheets setelah perubahan. Atur saldo awal dari beranda.';
-    status.textContent='Terhubung. Data dimuat; perubahan berikutnya perlu disimpan manual.';
-    disconnect.hidden=false;
+
+  async function run(action){
+    if(busy)return;
+    busy=true;buttons();
+    try{await action();}
+    catch(e){if(!connected)panel.hidden=false;setStatus('Gagal: '+e.message);}
+    finally{busy=false;buttons();}
   }
-  connect.onclick=()=>{if(connected&&serial()!==baseline&&!confirm('Ada perubahan belum disimpan. Lanjutkan login ulang?'))return;location.assign('/api/auth/login');};
-  panel.querySelector('p.small').textContent='Simpan setelah mengedit. Sesi dipulihkan setelah refresh. Jangan mengedit bersamaan di dua perangkat.';
+
+  async function saveAction(){
+    setStatus('Memeriksa perubahan di cloud…');
+    const remote=await read();
+    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});
+    if(norm(remote)!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
+    const snapshot=serial();
+    await write(snapshot);
+    baseline=snapshot;
+    lastSaved=new Date().toLocaleTimeString('id-ID');
+    setStatus('Tersimpan di Google Sheets pada '+lastSaved+'.');
+    if(typeof notify==='function')notify('Tersimpan ke Google Sheets.');
+  }
+  async function loadAction(){
+    const raw=await read();
+    if(!raw)throw new Error('Cloud masih kosong. Simpan terlebih dahulu.');
+    apply(raw);
+    setStatus('Data terbaru berhasil dimuat.');
+    if(typeof notify==='function')notify('Data dimuat dari Google Sheets.');
+  }
+  function doSave(){return run(saveAction);}
+  function doLoad(){if(!confirm('Buang perubahan lokal yang belum disimpan dan muat ulang dari Google Sheets?'))return;return run(loadAction);}
+  function doConnect(){if(connected&&serial()!==baseline&&!confirm('Ada perubahan belum disimpan. Lanjutkan login ulang?'))return;location.assign('/api/auth/login');}
+  function doDisconnect(){if(!confirm('Keluar dari perangkat ini? Perubahan yang belum disimpan akan hilang.'))return;run(async()=>{const r=await fetch('/api/auth/logout',{method:'POST'});if(!r.ok)throw new Error('Logout gagal. Coba lagi.');connected=false;location.reload();});}
+
+  // Post-login actions live in the compact connection dialog instead of a big panel.
+  function openConnectionDialog(){
+    const dlg=document.querySelector('#editor'),box=document.querySelector('#dialog-content');
+    if(!dlg||!box)return;
+    const body=connected
+      ? `<p><strong>Google Sheets:</strong> terhubung${email?' sebagai '+escapeHTML(email):''}.</p><p class="muted small">${lastSaved?'Terakhir disimpan '+escapeHTML(lastSaved)+'.':'Belum ada perubahan yang disimpan pada sesi ini.'}</p><p id="conn-status" class="small muted" role="status"></p><div class="quick-actions"><button class="primary" id="conn-save">Simpan ke Sheets</button><button class="secondary" id="conn-load">Muat ulang</button></div><button class="text-button" id="conn-disconnect">Putuskan sesi</button><p class="small muted">Perubahan disimpan manual. Hindari mengedit di dua perangkat bersamaan.</p>`
+      : `<p><strong>Google Sheets:</strong> belum terhubung.</p><p class="muted small">Hubungkan Google untuk menyimpan data keuanganmu ke spreadsheet pribadi di Drive.</p><p id="conn-status" class="small muted" role="status"></p><div class="quick-actions"><button class="primary" id="conn-connect">Hubungkan Google</button></div>`;
+    box.innerHTML=`<div class="section-title"><h2>Status koneksi</h2><button class="close" aria-label="Tutup">×</button></div>${body}`;
+    dlg.showModal();
+    box.querySelectorAll('.close').forEach(b=>b.onclick=()=>dlg.close());
+    const on=id=>box.querySelector('#'+id);
+    if(on('conn-connect'))on('conn-connect').onclick=()=>{dlg.close();doConnect();};
+    if(on('conn-save'))on('conn-save').onclick=()=>doSave();
+    if(on('conn-load'))on('conn-load').onclick=()=>doLoad();
+    if(on('conn-disconnect'))on('conn-disconnect').onclick=()=>{dlg.close();doDisconnect();};
+  }
+  window.ruangConnectionDialog=openConnectionDialog;
+
+  connect.onclick=doConnect;
+
+  function markConnected(){
+    connected=true;panel.hidden=true;
+    const tag=document.querySelector('.demo-tag');if(tag)tag.textContent='GOOGLE SHEETS';
+    const note=document.querySelector('main > aside.demo');if(note)note.textContent='Data Google Sheets · Simpan manual setelah perubahan.';
+    buttons();
+  }
+
   async function restore(){
     const r=await fetch('/api/auth/session',{cache:'no-store'});
     if(!r.ok)throw new Error('Backend sesi belum tersedia. Periksa deployment dan konfigurasi server.');
-    const session=await r.json();if(!session.authenticated)return;
-    status.textContent='Memuat spreadsheet untuk '+session.email+'…';
-    file=await findFile();let raw=await read();if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});apply(raw);markConnected();
-    status.textContent='Terhubung sebagai '+session.email+'. Data berhasil dimuat.';
+    const session=await r.json();
+    if(!session.authenticated){connected=false;panel.hidden=false;buttons();return;}
+    email=session.email||'';
+    setStatus('Memuat spreadsheet untuk '+email+'…');
+    file=await findFile();
+    let raw=await read();
+    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});
+    apply(raw);markConnected();
+    setStatus('Terhubung sebagai '+email+'. Data berhasil dimuat.');
   }
   run(restore);
-  save.onclick=()=>run(async()=>{
-    status.textContent='Memeriksa perubahan di cloud…';const remote=await read();
-    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});
-    if(norm(remote)!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
-    const snapshot=serial();await write(snapshot);baseline=snapshot;
-    status.textContent='Tersimpan di Google Sheets pada '+new Date().toLocaleTimeString('id-ID')+'.';
-  });
-  load.onclick=()=>{if(!confirm('Buang perubahan lokal yang belum disimpan dan muat ulang dari Google Sheets?'))return;run(async()=>{const raw=await read();if(!raw)throw new Error('Cloud masih kosong. Simpan terlebih dahulu.');apply(raw);status.textContent='Data terbaru berhasil dimuat.';});};
-  disconnect.onclick=()=>{if(!confirm('Keluar dari perangkat ini? Perubahan yang belum disimpan akan hilang.'))return;run(async()=>{const r=await fetch('/api/auth/logout',{method:'POST'});if(!r.ok)throw new Error('Logout gagal. Coba lagi.');connected=false;location.reload();});};
+
   window.addEventListener('beforeunload',e=>{if(connected&&serial()!==baseline){e.preventDefault();e.returnValue='';}});
 })();
