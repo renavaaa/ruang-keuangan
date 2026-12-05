@@ -34,14 +34,39 @@
     if(raw.length>45000)throw new Error('Batas penyimpanan versi awal tercapai. Ekspor data sebelum menambah transaksi.');
     const tables=[
       {range:'RuangData!A1:A2',values:[['Ruang snapshot v1'],[raw]]},
-      {range:'Transaksi!A1:F'+(transactions.length+1),values:[['ID','Tanggal','Nama','Kategori','Jenis','Nominal'],...transactions.map(t=>[t.id,t.date,t.name,t.category,t.type,t.amount])]},
-      {range:'Tabungan!A1:D'+(goals.length+1),values:[['ID','Tujuan','Target','Saldo'],...goals.map(g=>[g.id,g.name,g.target,g.saved])]},
-      {range:'Saham!A1:F'+(stocks.length+1),values:[['ID','Kode','Lot','Harga beli','Biaya','Harga manual'],...stocks.map(s=>[s.id,s.code,s.lots,s.price,s.fee,s.last])]}
+      {range:'Transaksi!A1:F'+(transactions.length+1),values:[['ID Transaksi','Tanggal Transaksi','Keterangan','Kategori','Arus Dana','Nominal (Rp)'],...transactions.map(t=>[t.id,t.date,t.name,t.category,t.type==='income'?'Pemasukan':'Pengeluaran',t.amount])]},
+      {range:'Tabungan!A1:D'+(goals.length+1),values:[['ID Tujuan','Tujuan Tabungan','Target Dana (Rp)','Dana Terkumpul (Rp)'],...goals.map(g=>[g.id,g.name,g.target,g.saved])]},
+      {range:'Saham!A1:F'+(stocks.length+1),values:[['ID Posisi','Kode Saham','Jumlah Lot','Harga Beli Rata-rata (Rp/Lembar)','Total Biaya Beli (Rp)','Harga Manual (Rp/Lembar)'],...stocks.map(s=>[s.id,s.code,s.lots,s.price,s.fee,s.last])]}
     ];
     // Clear projection tails as well as current rows in one atomic spreadsheet request.
     const requests=[1,2,3].map(sheetId=>({updateCells:{range:{sheetId},fields:'userEnteredValue'}}));
     tables.forEach((t,index)=>requests.push({updateCells:{start:{sheetId:index,rowIndex:0,columnIndex:0},rows:t.values.map(row=>({values:row.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}}))})),fields:'userEnteredValue'}}));
+    requests.push(...sheetFormatting(tables));
     await api(sheetURL()+':batchUpdate',{method:'POST',body:JSON.stringify({requests})});
+  }
+  function sheetFormatting(tables){
+    const requests=[];
+    const green={red:0.07,green:0.25,blue:0.20};
+    const ink={red:0.09,green:0.18,blue:0.16};
+    const colors=[green,{red:0.08,green:0.62,blue:0.51},{red:0.27,green:0.44,blue:0.70}];
+    for(let sheetId=1;sheetId<=3;sheetId++){
+      const cols=tables[sheetId].values[0].length;
+      const rows=Math.max(2,tables[sheetId].values.length);
+      requests.push(
+        {updateSheetProperties:{properties:{sheetId,gridProperties:{frozenRowCount:1,hideGridlines:true},tabColorStyle:{rgbColor:colors[sheetId-1]}},fields:'gridProperties.frozenRowCount,gridProperties.hideGridlines,tabColorStyle'}},
+        {repeatCell:{range:{sheetId,startColumnIndex:0,endColumnIndex:cols},cell:{userEnteredFormat:{backgroundColor:{red:1,green:1,blue:1},textFormat:{fontFamily:'Arial',fontSize:10,foregroundColor:ink},verticalAlignment:'MIDDLE'}},fields:'userEnteredFormat'}},
+        {repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:cols},cell:{userEnteredFormat:{backgroundColor:green,textFormat:{fontFamily:'Arial',fontSize:10,bold:true,foregroundColor:{red:1,green:1,blue:1}},wrapStrategy:'WRAP',verticalAlignment:'MIDDLE'}},fields:'userEnteredFormat'}},
+        {updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:0,endIndex:1},properties:{pixelSize:54},fields:'pixelSize'}},
+        {updateDimensionProperties:{range:{sheetId,dimension:'COLUMNS',startIndex:0,endIndex:cols},properties:{pixelSize:190},fields:'pixelSize'}},
+        {updateDimensionProperties:{range:{sheetId,dimension:'COLUMNS',startIndex:0,endIndex:1},properties:{hiddenByUser:true},fields:'hiddenByUser'}},
+        {setBasicFilter:{filter:{range:{sheetId,startRowIndex:0,endRowIndex:rows,startColumnIndex:0,endColumnIndex:cols}}}},
+        {repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:cols},cell:{note:'Laporan dari aplikasi Ruang. Lakukan perubahan melalui aplikasi lalu Simpan ke Sheets. Edit langsung di tab laporan tidak disinkronkan kembali ke aplikasi.'},fields:'note'}}
+      );
+      const start=sheetId===1?5:sheetId===2?2:3;
+      requests.push({repeatCell:{range:{sheetId,startRowIndex:1,startColumnIndex:start,endColumnIndex:cols},cell:{userEnteredFormat:{numberFormat:{type:'NUMBER',pattern:'"Rp" #,##0.##'},horizontalAlignment:'RIGHT'}},fields:'userEnteredFormat.numberFormat,userEnteredFormat.horizontalAlignment'}});
+    }
+    requests.push({updateSheetProperties:{properties:{sheetId:0,hidden:true},fields:'hidden'}});
+    return requests;
   }
   async function findFile(){
     const q="trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='ruangApp' and value='personal-v1' }";
