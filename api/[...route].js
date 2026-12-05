@@ -272,6 +272,56 @@ async function quotesRoute(req, res) {
     'public, max-age=30, s-maxage=45, stale-while-revalidate=120');
 }
 
+// Mentor AI via Gemini. The key stays on the server; only signed-in users can call it.
+const MENTOR_MODEL = 'gemini-2.5-flash';
+const mentorLimits = new Map();
+
+const MENTOR_SYSTEM = [
+  'Kamu adalah "Mentor Ruang", asisten keuangan pribadi berbahasa Indonesia.',
+  'Gaya: ringkas, padat, langsung ke angka dan langkah konkret. Maksimal 4 kalimat atau 3 poin.',
+  'Selalu tulis nominal dalam Rupiah (contoh: Rp1.250.000).',
+  'Gunakan hanya angka dari DATA PENGGUNA di bawah; jangan mengarang data. Jika data kurang, tanyakan satu hal paling penting.',
+  'Kamu bukan penasihat investasi berlisensi: jangan menjanjikan keuntungan dan sebutkan risiko singkat bila membahas saham.',
+].join(' ');
+
+function mentorAllowed(sub) {
+  const now = Date.now();
+  const recent = (mentorLimits.get(sub) || []).filter(t => now - t < 3600000);
+  if (recent.length >= 30) return false;
+  recent.push(now);
+  mentorLimits.set(sub, recent);
+  return true;
+}
+
+async function mentorRoute(req, res) {
+  requirePost(req);
+  const user = await currentUser(req);
+  if (!user) return json(res, 401, { error: 'Mentor AI perlu login Google. Hubungkan Google dulu.' });
+  if (!process.env.GEMINI_API_KEY) return json(res, 503, { error: 'Mentor AI belum dikonfigurasi di server.' });
+  if (!mentorAllowed(user.google_sub)) return json(res, 429, { error: 'Terlalu banyak permintaan. Coba lagi beberapa menit lagi.' });
+  const payload = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+  const contents = (Array.isArray(payload.messages) ? payload.messages.slice(-12) : [])
+    .filter(m => m && typeof m.text === 'string' && m.text.trim())
+    .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text.slice(0, 2000) }] }));
+  if (!contents.length || contents[contents.length - 1].role !== 'user') return json(res, 400, { error: 'Pesan tidak valid' });
+  const context = typeof payload.context === 'string' ? payload.context.slice(0, 4000) : '';
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + MENTOR_MODEL + ':generateContent?key=' + process.env.GEMINI_API_KEY, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: context ? MENTOR_SYSTEM + '\n\nDATA PENGGUNA SAAT INI:\n' + context : MENTOR_SYSTEM }] },
+      contents,
+      generationConfig: { temperature: 0.4, maxOutputTokens: 700 },
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) return json(res, r.status === 429 ? 429 : 502, { error: (data && data.error && data.error.message) || 'Layanan AI sedang tidak tersedia. Coba lagi.' });
+  const text = ((data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || []).map(p => p.text).filter(Boolean).join('\n').trim();
+  if (!text) return json(res, 502, { error: 'AI tidak memberi jawaban. Coba ubah pertanyaanmu.' });
+  json(res, 200, { reply: text });
+}
+
 const routes = {
   'auth/login': login,
   'auth/callback': callback,
@@ -279,6 +329,7 @@ const routes = {
   'auth/logout': logout,
   'google': googleRoute,
   'quotes': quotesRoute,
+  'mentor': mentorRoute,
 };
 
 async function router(req, res) {
