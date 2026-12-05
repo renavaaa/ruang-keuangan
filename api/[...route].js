@@ -273,7 +273,8 @@ async function quotesRoute(req, res) {
 }
 
 // Mentor AI via Gemini. The key stays on the server; only signed-in users can call it.
-const MENTOR_MODEL = 'gemini-2.5-flash';
+// Model can be overridden with the GEMINI_MODEL env var when Google retires one.
+const MENTOR_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const mentorLimits = new Map();
 
 const MENTOR_SYSTEM = [
