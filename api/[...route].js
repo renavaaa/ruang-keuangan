@@ -37,8 +37,8 @@ function cookies(req) {
 function cookie(name, value, seconds) {
   return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${seconds}`;
 }
-function json(res, status, data) {
-  res.setHeader('Cache-Control', 'no-store');
+function json(res, status, data, cache = 'no-store') {
+  res.setHeader('Cache-Control', cache);
   res.status(status).json(data);
 }
 
@@ -208,12 +208,77 @@ async function googleRoute(req, res) {
   json(res, r.status, data);
 }
 
+// Live IDX quotes via Yahoo Finance. The browser cannot call Yahoo directly
+// because the chart response has no CORS header, so we proxy it here.
+const quoteCache = new Map();
+const QUOTE_TTL = 45000;
+const QUOTE_LIMIT = 200;
+
+function quoteSymbol(ticker) {
+  return ticker.startsWith('^') ? ticker : ticker + '.JK';
+}
+
+function parseQuote(ticker, payload) {
+  const meta = payload && payload.chart && payload.chart.result && payload.chart.result[0] && payload.chart.result[0].meta;
+  const price = Number(meta && meta.regularMarketPrice);
+  if (!Number.isFinite(price) || price <= 0) throw new Error('Harga ' + ticker + ' tidak tersedia');
+  const previousClose = Number(meta.chartPreviousClose ?? meta.previousClose);
+  const hasPrevious = Number.isFinite(previousClose) && previousClose > 0;
+  return {
+    ticker,
+    price,
+    previousClose: hasPrevious ? previousClose : null,
+    change: hasPrevious ? price - previousClose : null,
+    changePercent: hasPrevious ? (price - previousClose) / previousClose * 100 : null,
+    currency: meta.currency || null,
+    exchange: meta.exchangeName || null,
+    name: meta.shortName || null,
+  };
+}
+
+async function fetchQuote(ticker) {
+  const symbol = quoteSymbol(ticker);
+  const endpoint = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(symbol) + '?interval=1d&range=5d';
+  const r = await fetch(endpoint, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Ruang/1.0)', Accept: 'application/json' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!r.ok) throw new Error('Harga ' + ticker + ' tidak tersedia');
+  return parseQuote(ticker, await r.json());
+}
+
+async function quoteFor(ticker) {
+  const hit = quoteCache.get(ticker);
+  if (hit && Date.now() - hit.at < QUOTE_TTL) return hit.value;
+  let value;
+  try {
+    value = await fetchQuote(ticker);
+  } catch (e) {
+    value = { ticker, error: e.name === 'TimeoutError' ? 'Waktu permintaan harga habis' : 'Harga tidak tersedia' };
+  }
+  if (quoteCache.size >= QUOTE_LIMIT) quoteCache.delete(quoteCache.keys().next().value);
+  quoteCache.set(ticker, { at: Date.now(), value });
+  return value;
+}
+
+async function quotesRoute(req, res) {
+  if (req.method !== 'GET') return json(res, 405, { error: 'Metode tidak diizinkan' });
+  const raw = new URL(req.url, origin()).searchParams.get('tickers') || '';
+  const tickers = [...new Set(raw.split(',').map(s => s.trim().toUpperCase())
+    .filter(s => /^[A-Z]{4}$/.test(s) || /^\^[A-Z0-9]{2,10}$/.test(s)))].slice(0, 20);
+  if (!tickers.length) return json(res, 400, { error: 'Kode saham tidak valid' });
+  const prices = await Promise.all(tickers.map(quoteFor));
+  json(res, 200, { fetchedAt: new Date().toISOString(), prices },
+    'public, max-age=30, s-maxage=45, stale-while-revalidate=120');
+}
+
 const routes = {
   'auth/login': login,
   'auth/callback': callback,
   'auth/session': sessionRoute,
   'auth/logout': logout,
   'google': googleRoute,
+  'quotes': quotesRoute,
 };
 
 async function router(req, res) {
@@ -230,4 +295,4 @@ async function router(req, res) {
 
 module.exports = router;
 // Exposed for unit tests only; not part of the HTTP API.
-module.exports._test = { encrypt, decrypt, hash, cookie, requirePost, allowedGoogle };
+module.exports._test = { encrypt, decrypt, hash, cookie, requirePost, allowedGoogle, quoteSymbol, parseQuote };
