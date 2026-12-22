@@ -85,11 +85,17 @@ Endpoint quotes mengambil data dari Yahoo Finance dan melakukan cache singkat. E
 
 ## Privasi dan keamanan
 
-- Data finansial demo berada di memori halaman dan tidak disimpan ke `localStorage`.
-- Saat memakai Google Sheets, data disimpan pada spreadsheet di Drive pengguna; snapshot disimpan setelah pengguna memilih aksi simpan.
-- Saat memakai Mentor AI, ringkasan saldo, tujuan tabungan, dan posisi saham dikirim ke Gemini bersama pertanyaan untuk menghasilkan jawaban. Lihat [`privacy.html`](privacy.html).
-- API key Google, Gemini, Supabase, dan kunci enkripsi wajib disimpan sebagai environment variables server; jangan taruh di frontend atau commit ke Git.
-- Service worker hanya menyimpan asset publik, bukan respons API atau data keuangan.
+Ruang dirancang agar data keuangan tetap berada di bawah kendali pengguna. Ringkasan berikut menjelaskan alur data pada versi aplikasi ini; lihat [`Kebijakan Privasi`](privacy.html) untuk penjelasan lebih lengkap.
+
+- **Mode demo:** data contoh dan perubahan selama sesi berada di memori halaman. Data tersebut tidak disimpan ke `localStorage` dan akan hilang saat halaman dimuat ulang atau ditutup.
+- **Google Sheets:** hanya setelah pengguna memilih login Google dan menghubungkan aplikasi, data yang dipilih untuk disimpan dikirim ke spreadsheet Ruang di Google Drive milik pengguna. Pengguna memulai penyimpanan/pemulihan secara manual. Ruang meminta scope `drive.file`, yang membatasi akses ke file yang dibuat atau dibuka melalui aplikasi; bukan akses umum ke semua file Drive.
+- **Yang disimpan server:** untuk fitur sinkronisasi, server menyimpan data sesi dan refresh token Google terenkripsi agar koneksi dapat dikelola. Data keuangan disimpan di spreadsheet pengguna, bukan sebagai database transaksi di server Ruang.
+- **Mentor AI:** bila fitur ini diaktifkan dan digunakan, ringkasan keuangan relevan bersama pertanyaan dikirim ke Google Gemini untuk membuat jawaban. Jangan masukkan informasi yang tidak ingin dibagikan ke layanan AI pihak ketiga.
+- **Kunci dan konfigurasi:** nilai rahasia seperti OAuth client secret, kunci Supabase, Gemini API key, dan kunci enkripsi hanya boleh berada di environment variables server. Jangan commit file `.env`, token, kredensial, atau data pengguna ke repository.
+- **Cache:** service worker menyimpan aset publik aplikasi, bukan respons API atau data keuangan.
+- **Kendali pengguna:** pengguna dapat mencabut akses Google dari pengaturan akun Google, menghapus spreadsheet dari Drive, dan memutus sesi dari aplikasi.
+
+**Catatan untuk pengguna umum:** gunakan perangkat pribadi yang terkunci, jangan bagikan file Google Sheets kepada orang lain bila isinya sensitif, dan putuskan sesi pada perangkat bersama. README ini menjelaskan rancangan dan alur fitur, bukan jaminan keamanan mutlak; hindari memasukkan informasi sangat sensitif.
 
 ## Pengujian
 
