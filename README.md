@@ -8,10 +8,12 @@ Aplikasi web untuk membantu mencatat arus kas, menetapkan tujuan tabungan, meman
 
 - **Ringkasan keuangan:** saldo awal, pemasukan, pengeluaran, dan aktivitas terbaru.
 - **Transaksi:** catat, edit, hapus, cari, filter, dan ekspor transaksi ke CSV.
-- **Tujuan tabungan:** catat target dan saldo yang dialokasikan. Saldo tujuan adalah catatan, bukan transfer uang.
-- **Portofolio saham:** catat posisi manual dan bandingkan harga beli dengan harga pasar jika tersedia.
+- **Tujuan tabungan:** catat, edit, dan hapus target beserta saldo yang dialokasikan. Saldo tujuan adalah catatan, bukan transfer uang.
+- **Portofolio saham:** catat, edit, dan hapus posisi manual serta bandingkan harga beli dengan harga pasar jika tersedia.
+- **Laporan bulanan dan anggaran:** pilih bulan untuk melihat pemasukan, pengeluaran, arus kas bersih, rincian per kategori, serta progres anggaran per kategori (sisa atau lebih). Anggaran dapat ditambah, diedit, dan dihapus.
+- **Peringatan perubahan:** bar simpan muncul saat data terhubung berubah dan belum disimpan; halaman juga memperingatkan sebelum ditutup bila ada perubahan yang belum disimpan.
 - **Harga pasar:** endpoint server mengambil harga saham IDX (simbol `.JK`), IHSG, dan LQ45 melalui Yahoo Finance. Harga diperbarui saat membuka tab Saham atau menekan tombol perbarui; bila gagal, aplikasi menggunakan harga manual.
-- **Google Sheets:** login Google, penyimpanan dan pemuatan snapshot secara manual, serta pemeriksaan perubahan cloud sebelum menyimpan.
+- **Google Sheets:** login Google, penyimpanan dan pemuatan snapshot secara manual, serta pemeriksaan perubahan cloud sebelum menyimpan. Snapshot JSON dipecah menjadi potongan ≤40.000 karakter per sel di kolom A tab `RuangData` (batas total 1.000.000 karakter); data lama yang tersimpan dalam satu sel tetap terbaca.
 - **Mentor AI:** chat Gemini yang dapat menggunakan ringkasan saldo, tujuan, dan posisi saham untuk menjawab pertanyaan keuangan.
 - **PWA dan tema:** dapat dipasang dari browser dan mendukung tema terang/gelap mengikuti perangkat.
 

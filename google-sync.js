@@ -11,9 +11,11 @@
   const status = panel.querySelector('#sync-status');
   const connect = panel.querySelector('#google-connect');
 
-  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance});
-  // Normalizes older snapshots that predate openingBalance so comparisons stay stable.
-  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0}); } catch { return raw; } };
+  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance,budgets});
+  const initialSerial = serial();
+  // Normalizes older snapshots (no openingBalance/budgets) so comparisons stay stable.
+  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0,budgets:d.budgets??{}}); } catch { return raw; } };
+  function refreshUnsaved(){if(typeof window.refreshUnsavedBar==='function')window.refreshUnsavedBar();}
 
   function setStatus(message){status.textContent=message;const el=document.querySelector('#conn-status');if(el)el.textContent=message;}
   function buttons(){connect.disabled=busy;['#conn-save','#conn-load'].forEach(sel=>{const b=document.querySelector(sel);if(b)b.disabled=busy;});}
@@ -25,27 +27,38 @@
     return data;
   }
   const sheetURL=()=>`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(file)}`;
-  async function read(){const r=await api(sheetURL()+'/values/'+encodeURIComponent('RuangData!A2'));return r.values?.[0]?.[0]||'';}
+  async function read(){const r=await api(sheetURL()+'/values/'+encodeURIComponent('RuangData!A2:A'));return (r.values||[]).map(row=>(row&&row[0])||'').join('');}
   function validate(raw){
     const d=JSON.parse(raw);
     if(d.version!==1 || !['transactions','goals','stocks'].every(k=>Array.isArray(d[k])))throw new Error('Format spreadsheet tidak dikenali. Data lokal tidak diubah.');
     const number=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
     if(!d.transactions.every(t=>number(t.id)&&number(t.amount)&&typeof t.name==='string'&&typeof t.category==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.date)&&['income','expense'].includes(t.type)) || !d.goals.every(g=>number(g.id)&&typeof g.name==='string'&&number(g.target)&&g.target>0&&number(g.saved)) || !d.stocks.every(s=>number(s.id)&&/^[A-Z]{4}$/.test(s.code)&&number(s.lots)&&s.lots>0&&number(s.price)&&number(s.last)&&number(s.fee)))throw new Error('Isi data tidak valid. Spreadsheet tidak dimuat.');
     if(d.openingBalance!==undefined && !number(d.openingBalance))throw new Error('Saldo awal tidak valid. Spreadsheet tidak dimuat.');
+    if(d.budgets!==undefined && (typeof d.budgets!=='object'||d.budgets===null||Array.isArray(d.budgets)||!Object.entries(d.budgets).every(([k,v])=>k.trim()&&typeof v==='number'&&Number.isFinite(v)&&v>=0)))throw new Error('Anggaran tidak valid. Spreadsheet tidak dimuat.');
     return d;
   }
-  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;baseline=serial();render();}
+  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};baseline=serial();render();refreshUnsaved();}
   async function write(raw){
     // A compact initial snapshot; cap below the Sheets per-cell character limit.
-    if(raw.length>45000)throw new Error('Batas penyimpanan versi awal tercapai. Ekspor data sebelum menambah transaksi.');
+    if(raw.length>1000000)throw new Error('Batas penyimpanan tercapai. Ekspor data sebelum menambah transaksi.');
+    // Split the snapshot across cells so one cell never hits Sheets' ~50k character ceiling.
+    const CHUNK=40000,chunks=[];
+    for(let i=0;i<raw.length;){
+      let end=Math.min(raw.length,i+CHUNK);
+      // Never split a surrogate pair (emoji) across two cells.
+      const last=raw.charCodeAt(end-1);
+      if(end<raw.length&&last>=0xD800&&last<=0xDBFF)end--;
+      chunks.push(raw.slice(i,end));i=end;
+    }
+    if(!chunks.length)chunks.push('');
     const tables=[
-      {range:'RuangData!A1:A2',values:[['Ruang snapshot v1'],[raw]]},
+      {range:'RuangData!A1:A'+(chunks.length+1),values:[['Ruang snapshot v1'],...chunks.map(c=>[c])]},
       {range:'Transaksi!A1:F'+(transactions.length+1),values:[['ID Transaksi','Tanggal Transaksi','Keterangan','Kategori','Arus Dana','Nominal (Rp)'],...transactions.map(t=>[t.id,t.date,t.name,t.category,t.type==='income'?'Pemasukan':'Pengeluaran',t.amount])]},
       {range:'Tabungan!A1:D'+(goals.length+1),values:[['ID Tujuan','Tujuan Tabungan','Target Dana (Rp)','Dana Terkumpul (Rp)'],...goals.map(g=>[g.id,g.name,g.target,g.saved])]},
       {range:'Saham!A1:F'+(stocks.length+1),values:[['ID Posisi','Kode Saham','Jumlah Lot','Harga Beli Rata-rata (Rp/Lembar)','Total Biaya Beli (Rp)','Harga Manual (Rp/Lembar)'],...stocks.map(s=>[s.id,s.code,s.lots,s.price,s.fee,s.last])]}
     ];
     // Clear projection tails as well as current rows in one atomic spreadsheet request.
-    const requests=[1,2,3].map(sheetId=>({updateCells:{range:{sheetId},fields:'userEnteredValue'}}));
+    const requests=[0,1,2,3].map(sheetId=>({updateCells:{range:{sheetId},fields:'userEnteredValue'}}));
     tables.forEach((t,index)=>requests.push({updateCells:{start:{sheetId:index,rowIndex:0,columnIndex:0},rows:t.values.map(row=>({values:row.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}}))})),fields:'userEnteredValue'}}));
     requests.push(...sheetFormatting(tables));
     await api(sheetURL()+':batchUpdate',{method:'POST',body:JSON.stringify({requests})});
@@ -89,18 +102,19 @@
     if(busy)return;
     busy=true;buttons();
     try{await action();}
-    catch(e){if(!connected)panel.hidden=false;setStatus('Gagal: '+e.message);}
+    catch(e){if(!connected)panel.hidden=false;setStatus('Gagal: '+e.message);if(typeof notify==='function')notify('Gagal: '+e.message);}
     finally{busy=false;buttons();}
   }
 
   async function saveAction(){
     setStatus('Memeriksa perubahan di cloud…');
     const remote=await read();
-    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});
+    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{}});
     if(norm(remote)!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
     const snapshot=serial();
     await write(snapshot);
     baseline=snapshot;
+    refreshUnsaved();
     lastSaved=new Date().toLocaleTimeString('id-ID');
     setStatus('Tersimpan di Google Sheets pada '+lastSaved+'.');
     if(typeof notify==='function')notify('Tersimpan ke Google Sheets.');
@@ -141,6 +155,7 @@
     connected=true;panel.hidden=true;
     const tag=document.querySelector('.demo-tag');if(tag)tag.textContent='GOOGLE SHEETS';
     const note=document.querySelector('main > aside.demo');if(note)note.textContent='Data Google Sheets · Simpan manual setelah perubahan.';
+    refreshUnsaved();
     buttons();
   }
 
@@ -148,16 +163,18 @@
     const r=await fetch('/api/auth/session',{cache:'no-store'});
     if(!r.ok)throw new Error('Backend sesi belum tersedia. Periksa deployment dan konfigurasi server.');
     const session=await r.json();
-    if(!session.authenticated){connected=false;panel.hidden=false;buttons();return;}
+    if(!session.authenticated){connected=false;panel.hidden=false;buttons();refreshUnsaved();return;}
     email=session.email||'';
     setStatus('Memuat spreadsheet untuk '+email+'…');
     file=await findFile();
     let raw=await read();
-    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0});
+    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{}});
     apply(raw);markConnected();
     setStatus('Terhubung sebagai '+email+'. Data berhasil dimuat.');
   }
   run(restore);
 
-  window.addEventListener('beforeunload',e=>{if(connected&&serial()!==baseline){e.preventDefault();e.returnValue='';}});
+  window.ruangSync={dirty:()=>connected&&serial()!==baseline,save:()=>doSave(),connected:()=>connected};
+
+  window.addEventListener('beforeunload',e=>{if(connected?serial()!==baseline:serial()!==initialSerial){e.preventDefault();e.returnValue='';}});
 })();
