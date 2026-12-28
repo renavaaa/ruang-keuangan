@@ -30,11 +30,11 @@
   async function read(){const r=await api(sheetURL()+'/values/'+encodeURIComponent('RuangData!A2:A'));return (r.values||[]).map(row=>(row&&row[0])||'').join('');}
   function validate(raw){
     const d=JSON.parse(raw);
-    if(d.version!==1 || !['transactions','goals','stocks'].every(k=>Array.isArray(d[k])))throw new Error('Format spreadsheet tidak dikenali. Data lokal tidak diubah.');
+    if(!d||typeof d!=='object'||Array.isArray(d)||d.version!==1 || !['transactions','goals','stocks'].every(k=>Array.isArray(d[k])))throw new Error('Format data tidak dikenali. Data lokal tidak diubah.');
     const number=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
-    if(!d.transactions.every(t=>number(t.id)&&number(t.amount)&&typeof t.name==='string'&&typeof t.category==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.date)&&['income','expense'].includes(t.type)) || !d.goals.every(g=>number(g.id)&&typeof g.name==='string'&&number(g.target)&&g.target>0&&number(g.saved)) || !d.stocks.every(s=>number(s.id)&&/^[A-Z]{4}$/.test(s.code)&&number(s.lots)&&s.lots>0&&number(s.price)&&number(s.last)&&number(s.fee)))throw new Error('Isi data tidak valid. Spreadsheet tidak dimuat.');
-    if(d.openingBalance!==undefined && !number(d.openingBalance))throw new Error('Saldo awal tidak valid. Spreadsheet tidak dimuat.');
-    if(d.budgets!==undefined && (typeof d.budgets!=='object'||d.budgets===null||Array.isArray(d.budgets)||!Object.entries(d.budgets).every(([k,v])=>k.trim()&&typeof v==='number'&&Number.isFinite(v)&&v>=0)))throw new Error('Anggaran tidak valid. Spreadsheet tidak dimuat.');
+    if(!d.transactions.every(t=>number(t.id)&&number(t.amount)&&typeof t.name==='string'&&typeof t.category==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.date)&&['income','expense'].includes(t.type)) || !d.goals.every(g=>number(g.id)&&typeof g.name==='string'&&number(g.target)&&g.target>0&&number(g.saved)) || !d.stocks.every(s=>number(s.id)&&/^[A-Z]{4}$/.test(s.code)&&number(s.lots)&&s.lots>0&&number(s.price)&&number(s.last)&&number(s.fee)))throw new Error('Isi data tidak valid. Data lokal tidak diubah.');
+    if(d.openingBalance!==undefined && !number(d.openingBalance))throw new Error('Saldo awal tidak valid. Data lokal tidak diubah.');
+    if(d.budgets!==undefined && (typeof d.budgets!=='object'||d.budgets===null||Array.isArray(d.budgets)||!Object.entries(d.budgets).every(([k,v])=>k.trim()&&typeof v==='number'&&Number.isFinite(v)&&v>=0)))throw new Error('Anggaran tidak valid. Data lokal tidak diubah.');
     return d;
   }
   function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};baseline=serial();render();refreshUnsaved();}
@@ -175,6 +175,24 @@
   run(restore);
 
   window.ruangSync={dirty:()=>connected&&serial()!==baseline,save:()=>doSave(),connected:()=>connected};
+
+  // Full JSON backup made and restored on the device; never uploaded by itself.
+  function downloadBackup(){
+    const payload={app:'ruang',version:1,exportedAt:new Date().toISOString(),transactions,goals,stocks,openingBalance,budgets};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='ruang-cadangan-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  // Validates like a Sheets snapshot, applies locally, and leaves baseline untouched so a connected device shows "belum disimpan".
+  function restoreBackup(text){
+    const raw=String(text??'').replace(/^\uFEFF/,'').trim();
+    if(raw.length>2000000)throw new Error('File cadangan terlalu besar.');
+    let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('File bukan JSON yang valid.');}
+    if(parsed&&typeof parsed==='object'&&parsed.app!==undefined&&parsed.app!=='ruang')throw new Error('File bukan cadangan Ruang.');
+    const d=validate(raw);
+    transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};liveStatus='idle';
+    render();refreshUnsaved();
+  }
+  window.ruangBackup={download:downloadBackup,restore:restoreBackup};
 
   window.addEventListener('beforeunload',e=>{if(connected?serial()!==baseline:serial()!==initialSerial){e.preventDefault();e.returnValue='';}});
 })();

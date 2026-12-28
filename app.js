@@ -13,7 +13,7 @@ const INDICES=[['^JKSE','IHSG'],['^JKLQ45','LQ45']];
 const num=n=>new Intl.NumberFormat('id-ID',{maximumFractionDigits:2}).format(n);
 const main=document.querySelector('main');
 main.querySelectorAll(':scope > :not(header)').forEach(e=>e.remove());
-main.insertAdjacentHTML('beforeend',`<div class="workspace-label"><span class="status-dot"></span> Ruang pribadi <span class="demo-tag">DEMO INTERAKTIF</span></div><aside class="demo">Data contoh · Perubahan hanya berlaku selama halaman ini terbuka. Google Sheets dan AI belum terhubung.</aside><div id="view"></div><footer>Dirancang untuk keputusan yang lebih tenang.<br><button class="text-button" id="connection">Status koneksi & penyimpanan</button> · <a class="text-button" href="privacy.html" style="text-decoration:none">Kebijakan privasi</a></footer><div id="unsaved-bar" class="unsaved-bar" hidden><span>Perubahan belum disimpan</span><button class="primary" id="unsaved-save">Simpan ke Sheets</button></div><nav class="bottom-nav" aria-label="Navigasi utama">${[['home','⌂','Beranda'],['transactions','↔','Transaksi'],['goals','◎','Tabungan'],['stocks','↗','Saham'],['report','▤','Laporan'],['mentor','✦','Mentor']].map(([id,icon,title])=>`<button data-tab="${id}"><span>${icon}</span>${title}</button>`).join('')}</nav><dialog id="editor"><div id="dialog-content"></div></dialog><div id="toast" role="status"></div>`);
+main.insertAdjacentHTML('beforeend',`<div class="workspace-label"><span class="status-dot"></span> Ruang pribadi <span class="demo-tag">DEMO INTERAKTIF</span></div><aside class="demo">Data contoh · Perubahan hanya berlaku selama halaman ini terbuka. Google Sheets dan AI belum terhubung.</aside><div id="view"></div><footer>Dirancang untuk keputusan yang lebih tenang.<br><button class="text-button" id="connection">Status koneksi & penyimpanan</button> · <button class="text-button" id="backup-download">Unduh cadangan</button> · <button class="text-button" id="backup-restore">Pulihkan cadangan</button> · <a class="text-button" href="privacy.html" style="text-decoration:none">Kebijakan privasi</a><input type="file" id="backup-file" accept="application/json,.json" hidden></footer><div id="unsaved-bar" class="unsaved-bar" hidden><span>Perubahan belum disimpan</span><button class="primary" id="unsaved-save">Simpan ke Sheets</button></div><nav class="bottom-nav" aria-label="Navigasi utama">${[['home','⌂','Beranda'],['transactions','↔','Transaksi'],['goals','◎','Tabungan'],['stocks','↗','Saham'],['report','▤','Laporan'],['mentor','✦','Mentor']].map(([id,icon,title])=>`<button data-tab="${id}"><span>${icon}</span>${title}</button>`).join('')}</nav><dialog id="editor"><div id="dialog-content"></div></dialog><div id="toast" role="status"></div>`);
 const view=document.querySelector('#view'),dialog=document.querySelector('#editor');
 function totals(){const income=transactions.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0),expense=transactions.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);return {income,expense,balance:openingBalance+income-expense};}
 // Uses the live quote when available, otherwise the saved manual price.
@@ -116,11 +116,29 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.dataset.budgetEdit)editBudget(b.dataset.budgetEdit);
  if(b.dataset.budgetDelete){if(confirm('Hapus anggaran kategori ini?')){const next={...budgets};delete next[b.dataset.budgetDelete];budgets=next;render();}}
  if(b.id==='unsaved-save'){if(window.ruangSync&&window.ruangSync.save)window.ruangSync.save();return;}
+ if(b.id==='backup-download'){if(window.ruangBackup)window.ruangBackup.download();return;}
+ if(b.id==='backup-restore'){const f=document.querySelector('#backup-file');if(f){f.value='';f.click();}return;}
  if(b.id==='connection'){if(window.ruangConnectionDialog){window.ruangConnectionDialog();return;}modal('Status integrasi',`<p><strong>Google Sheets:</strong> belum terhubung.</p><p class="muted">Diperlukan Google OAuth Client ID, domain aplikasi yang diizinkan, serta Google Sheets API.</p><p><strong>Mentor AI:</strong> simulasi lokal.</p><p class="muted">Layanan AI memerlukan backend dan kunci API server. Preview ini tidak meminta password atau menyimpan data keuangan ke perangkat.</p>`,()=>{});dialog.querySelector('.form-actions .primary').remove();}
  if(b.dataset.prompt){sendMentor(b.textContent.trim());return;}
  if(b.id==='export'){const cell=s=>'"'+String(s).replace(/^[=+@\-]/,"'$&").replace(/"/g,'""')+'"';const csv='\uFEFF'+[['Tanggal','Nama','Kategori','Jenis','Nominal'],...transactions.map(t=>[t.date,t.name,t.category,t.type,t.amount])].map(r=>r.map(cell).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download='ruang-transaksi.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 });
 function filter(){const q=document.querySelector('#search').value.toLowerCase(),type=document.querySelector('#filter').value;document.querySelector('#transaction-list').innerHTML=transactionRows(transactions.filter(t=>(type==='all'||t.type===type)&&(t.name+' '+t.category).toLowerCase().includes(q)));}
-document.addEventListener('input',e=>{if(e.target.id==='search')filter();});document.addEventListener('change',e=>{if(e.target.id==='filter')filter();if(e.target.id==='report-month'){reportMonth=e.target.value||new Date().toISOString().slice(0,7);render();}});
+document.addEventListener('input',e=>{if(e.target.id==='search')filter();});
+document.addEventListener('change',e=>{
+ if(e.target.id==='filter')filter();
+ if(e.target.id==='report-month'){reportMonth=e.target.value||new Date().toISOString().slice(0,7);render();}
+ if(e.target.id==='backup-file'){
+  const input=e.target,file=input.files&&input.files[0];input.value='';
+  if(!file||!window.ruangBackup)return;
+  file.text().then(text=>{
+   if(!confirm('Ganti semua data saat ini dengan isi cadangan?'))return;
+   try{
+    window.ruangBackup.restore(text);
+    const conn=window.ruangSync&&window.ruangSync.connected&&window.ruangSync.connected();
+    notify('Cadangan dipulihkan.'+(conn?' Tekan Simpan ke Sheets agar tersimpan.':''));
+   }catch(err){notify('Gagal memulihkan: '+err.message);}
+  }).catch(()=>notify('Gagal membaca file cadangan.'));
+ }
+});
 document.addEventListener('submit',e=>{if(e.target.id==='mentor-form'){e.preventDefault();sendMentor(e.target.querySelector('#mentor-input').value);}});
 render();

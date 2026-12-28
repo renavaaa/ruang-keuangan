@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 process.env.TOKEN_ENCRYPTION_KEY = '01'.repeat(32);
 process.env.APP_ORIGIN = 'https://ruang-keuangan-nu.vercel.app';
 const router = require('../api/[...route].js');
-const { encrypt, decrypt, hash, cookie, requirePost, allowedGoogle, quoteSymbol, parseQuote } = router._test;
+const { encrypt, decrypt, hash, cookie, requirePost, allowedGoogle, quoteSymbol, parseQuote, parseTickers, quoteAllowed } = router._test;
 
 test('encryption roundtrip and tamper rejection', () => {
   const cipher = encrypt('private-refresh-token');
@@ -45,4 +45,30 @@ test('quote parsing reads Yahoo chart metadata', () => {
   assert.equal(quote.change, 150);
   assert.ok(Math.abs(quote.changePercent - 2.5210084) < 0.01);
   assert.throws(() => parseQuote('ZZZZ', { chart: { result: [] } }));
+});
+
+test('ticker list is normalized, deduplicated, and capped', () => {
+  assert.deepEqual(parseTickers(' bbca, tlkm,BBCA,^jkse,bad!,ABCDE'), ['BBCA', 'TLKM', '^JKSE']);
+  const many = Array.from({ length: 30 }, (_, i) => String.fromCharCode(65, 65 + Math.floor(i / 26), 65 + (i % 26), 65)).join(',');
+  assert.equal(parseTickers(many).length, 20);
+  assert.deepEqual(parseTickers(''), []);
+  assert.deepEqual(parseTickers(null), []);
+});
+
+test('quotes without a session cookie are rejected', async () => {
+  let status = 0, body = null;
+  const res = {
+    setHeader() {},
+    status(code) { status = code; return this; },
+    json(data) { body = data; return this; },
+  };
+  await router({ method: 'GET', url: '/api/quotes?tickers=BBCA', headers: {} }, res);
+  assert.equal(status, 401);
+  assert.match(body.error, /login/i);
+});
+
+test('quote rate limit allows 120 requests per user per hour', () => {
+  for (let i = 0; i < 120; i++) assert.equal(quoteAllowed('rate-test-user'), true);
+  assert.equal(quoteAllowed('rate-test-user'), false);
+  assert.equal(quoteAllowed('other-user'), true);
 });

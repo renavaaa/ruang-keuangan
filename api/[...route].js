@@ -213,6 +213,23 @@ async function googleRoute(req, res) {
 const quoteCache = new Map();
 const QUOTE_TTL = 45000;
 const QUOTE_LIMIT = 200;
+const quoteLimits = new Map();
+
+// Per-user hourly cap so signed-in accounts cannot be used as a free quote proxy.
+function quoteAllowed(sub) {
+  const now = Date.now();
+  const recent = (quoteLimits.get(sub) || []).filter(t => now - t < 3600000);
+  if (recent.length >= 120) return false;
+  recent.push(now);
+  quoteLimits.set(sub, recent);
+  return true;
+}
+
+// Accepts 4-letter IDX codes and ^ indices, upper-cased, deduplicated, max 20.
+function parseTickers(raw) {
+  return [...new Set(String(raw || '').split(',').map(s => s.trim().toUpperCase())
+    .filter(s => /^[A-Z]{4}$/.test(s) || /^\^[A-Z0-9]{2,10}$/.test(s)))].slice(0, 20);
+}
 
 function quoteSymbol(ticker) {
   return ticker.startsWith('^') ? ticker : ticker + '.JK';
@@ -263,13 +280,15 @@ async function quoteFor(ticker) {
 
 async function quotesRoute(req, res) {
   if (req.method !== 'GET') return json(res, 405, { error: 'Metode tidak diizinkan' });
+  const user = await currentUser(req);
+  if (!user) return json(res, 401, { error: 'Harga live perlu login Google. Hubungkan Google dulu.' });
+  if (!quoteAllowed(user.google_sub)) return json(res, 429, { error: 'Terlalu banyak permintaan harga. Coba lagi nanti.' });
   const raw = new URL(req.url, origin()).searchParams.get('tickers') || '';
-  const tickers = [...new Set(raw.split(',').map(s => s.trim().toUpperCase())
-    .filter(s => /^[A-Z]{4}$/.test(s) || /^\^[A-Z0-9]{2,10}$/.test(s)))].slice(0, 20);
+  const tickers = parseTickers(raw);
   if (!tickers.length) return json(res, 400, { error: 'Kode saham tidak valid' });
   const prices = await Promise.all(tickers.map(quoteFor));
-  json(res, 200, { fetchedAt: new Date().toISOString(), prices },
-    'public, max-age=30, s-maxage=45, stale-while-revalidate=120');
+  // Private so the CDN never serves quotes to requests without a session.
+  json(res, 200, { fetchedAt: new Date().toISOString(), prices }, 'private, max-age=30');
 }
 
 // Mentor AI via Gemini. The key stays on the server; only signed-in users can call it.
@@ -347,4 +366,4 @@ async function router(req, res) {
 
 module.exports = router;
 // Exposed for unit tests only; not part of the HTTP API.
-module.exports._test = { encrypt, decrypt, hash, cookie, requirePost, allowedGoogle, quoteSymbol, parseQuote };
+module.exports._test = { encrypt, decrypt, hash, cookie, requirePost, allowedGoogle, quoteSymbol, parseQuote, parseTickers, quoteAllowed };
