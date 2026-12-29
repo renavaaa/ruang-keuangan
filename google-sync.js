@@ -11,10 +11,10 @@
   const status = panel.querySelector('#sync-status');
   const connect = panel.querySelector('#google-connect');
 
-  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance,budgets,envelopes,allocations,transfers});
+  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance,budgets,envelopes,allocations,transfers,recurring});
   const initialSerial = serial();
   // Normalizes older snapshots (no openingBalance/budgets) so comparisons stay stable.
-  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0,budgets:d.budgets??{},envelopes:d.envelopes??{wajib:[],investAmount:0},allocations:d.allocations??[],transfers:d.transfers??[]}); } catch { return raw; } };
+  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0,budgets:d.budgets??{},envelopes:d.envelopes??{wajib:[],investAmount:0},allocations:d.allocations??[],transfers:d.transfers??[],recurring:d.recurring??[]}); } catch { return raw; } };
   function refreshUnsaved(){if(typeof window.refreshUnsavedBar==='function')window.refreshUnsavedBar();}
 
   function setStatus(message){status.textContent=message;const el=document.querySelector('#conn-status');if(el)el.textContent=message;}
@@ -40,9 +40,10 @@
     if(d.envelopes!==undefined){const e=d.envelopes;if(!e||typeof e!=='object'||Array.isArray(e)||!Array.isArray(e.wajib)||!number(e.investAmount)||!e.wajib.every(w=>number(w.id)&&typeof w.name==='string'&&w.name.trim()&&number(w.amount)))throw new Error('Daftar amplop tidak valid. Data lokal tidak diubah.');}
     if(d.allocations!==undefined && (!Array.isArray(d.allocations)||!d.allocations.every(a=>number(a.id)&&/^\d{4}-\d{2}$/.test(a.month||'')&&number(a.salary)&&number(a.wajib)&&number(a.invest)&&number(a.monthly))))throw new Error('Pembagian gaji tidak valid. Data lokal tidak diubah.');
     if(d.transfers!==undefined && (!Array.isArray(d.transfers)||!d.transfers.every(t=>number(t.id)&&/^\d{4}-\d{2}-\d{2}$/.test(t.date||'')&&number(t.amount)&&typeof t.note==='string')))throw new Error('Pindahan amplop tidak valid. Data lokal tidak diubah.');
+    if(d.recurring!==undefined && (!Array.isArray(d.recurring)||!d.recurring.every(r=>number(r.id)&&typeof r.name==='string'&&r.name.trim()&&typeof r.category==='string'&&['income','expense'].includes(r.type)&&number(r.amount)&&r.amount>0&&Number.isInteger(r.day)&&r.day>=1&&r.day<=28&&/^\d{4}-\d{2}$/.test(r.startMonth||'')&&(r.lastRun===null||r.lastRun===undefined||/^\d{4}-\d{2}$/.test(r.lastRun))&&(r.envelope===undefined||['monthly','wajib','invest'].includes(r.envelope))&&(r.wajibId===undefined||number(r.wajibId))&&typeof r.active==='boolean')))throw new Error('Aturan berulang tidak valid. Data lokal tidak diubah.');
     return d;
   }
-  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};envelopes=d.envelopes??{wajib:[],investAmount:0};allocations=d.allocations??[];transfers=d.transfers??[];baseline=serial();render();refreshUnsaved();}
+  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};envelopes=d.envelopes??{wajib:[],investAmount:0};allocations=d.allocations??[];transfers=d.transfers??[];recurring=d.recurring??[];baseline=serial();render();refreshUnsaved();}
   async function write(raw){
     // A compact initial snapshot; cap below the Sheets per-cell character limit.
     if(raw.length>1000000)throw new Error('Batas penyimpanan tercapai. Ekspor data sebelum menambah transaksi.');
@@ -114,7 +115,7 @@
   async function saveAction(){
     setStatus('Memeriksa perubahan di cloud…');
     const remote=await read();
-    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{},envelopes:{wajib:[],investAmount:0},allocations:[],transfers:[]});
+    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{},envelopes:{wajib:[],investAmount:0},allocations:[],transfers:[],recurring:[]});
     if(norm(remote)!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
     const snapshot=serial();
     await write(snapshot);
@@ -173,7 +174,7 @@
     setStatus('Memuat spreadsheet untuk '+email+'…');
     file=await findFile();
     let raw=await read();
-    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{},envelopes:{wajib:[],investAmount:0},allocations:[],transfers:[]});
+    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{},envelopes:{wajib:[],investAmount:0},allocations:[],transfers:[],recurring:[]});
     apply(raw);markConnected();
     setStatus('Terhubung sebagai '+email+'. Data berhasil dimuat.');
   }
@@ -183,7 +184,7 @@
 
   // Full JSON backup made and restored on the device; never uploaded by itself.
   function downloadBackup(){
-    const payload={app:'ruang',version:1,exportedAt:new Date().toISOString(),transactions,goals,stocks,openingBalance,budgets,envelopes,allocations,transfers};
+    const payload={app:'ruang',version:1,exportedAt:new Date().toISOString(),transactions,goals,stocks,openingBalance,budgets,envelopes,allocations,transfers,recurring};
     const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='ruang-cadangan-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
@@ -194,7 +195,7 @@
     let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('File bukan JSON yang valid.');}
     if(parsed&&typeof parsed==='object'&&parsed.app!==undefined&&parsed.app!=='ruang')throw new Error('File bukan cadangan Ruang.');
     const d=validate(raw);
-    transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};envelopes=d.envelopes??{wajib:[],investAmount:0};allocations=d.allocations??[];transfers=d.transfers??[];liveStatus='idle';
+    transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};envelopes=d.envelopes??{wajib:[],investAmount:0};allocations=d.allocations??[];transfers=d.transfers??[];recurring=d.recurring??[];liveStatus='idle';
     render();refreshUnsaved();
   }
   window.ruangBackup={download:downloadBackup,restore:restoreBackup};

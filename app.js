@@ -10,6 +10,7 @@ let budgets={};
 let envelopes={wajib:[{id:11,name:'Kos',amount:1500000},{id:12,name:'Listrik & air',amount:300000}],investAmount:1000000};
 let allocations=[];
 let transfers=[];
+let recurring=[{id:21,name:'Kos',category:'Wajib',type:'expense',amount:1500000,day:1,envelope:'wajib',wajibId:11,startMonth:'2026-12',lastRun:null,active:true}];
 let reportMonth=new Date().toISOString().slice(0,7);
 let livePrices={},liveStatus='idle',liveError='',liveAt=0;
 const INDICES=[['^JKSE','IHSG'],['^JKLQ45','LQ45']];
@@ -96,6 +97,31 @@ function envelopeCardHTML(month){
  const salaryRow=last?`<div class="env-grid"><div><span>Wajib</span><strong>${pctText(last.wajib,last.salary)}</strong><small>${money(last.wajib)}</small></div><div><span>Investasi</span><strong>${pctText(last.invest,last.salary)}</strong><small>${money(last.invest)}</small></div><div><span>Bulanan</span><strong>${pctText(last.monthly,last.salary)}</strong><small>${money(last.monthly)}</small></div></div><p class="small muted">Pembagian gaji ${monthLabel(last.month)}: ${money(last.salary)}</p>`:'<p class="empty">Belum ada gaji yang dibagikan.</p>';
  return `<section class="card section-space"><div class="section-title"><h2>Amplop gaji</h2><button class="primary" data-alloc-add>Bagikan gaji</button></div>${reminder}<div class="env-grid"><div><span>Pengeluaran wajib</span><strong>${money(b.wajib)}</strong></div><div><span>Investasi</span><strong>${money(b.invest)}</strong></div><div><span>Bulanan</span><strong>${money(b.monthly)}</strong></div></div>${borosRow}<h3>Pembagian gaji terakhir</h3>${salaryRow}<div class="section-title"><h3>Daftar wajib</h3><span><button class="text-button" data-invest-edit>Investasi tetap ${money(envelopes.investAmount||0)}</button><button class="text-button" data-wajib-add>＋ Wajib</button></span></div><ul>${wajibRows}</ul><button class="secondary full" data-transfer-add>Pindahkan sisa Bulanan ke investasi</button><p class="small muted">Amplop memisahkan isi saldo kas per pos. Sisa Bulanan bergulir ke bulan berikutnya.</p></section>`;
 }
+function monthAdd(m,add){let [y,mo]=m.split('-').map(Number);mo+=add;while(mo>12){mo-=12;y++;}while(mo<1){mo+=12;y--;}return y+'-'+String(mo).padStart(2,'0');}
+function materializeRecurring(){
+ const cur=new Date().toISOString().slice(0,7);let changed=false;
+ recurring=(recurring||[]).map(r=>{
+  if(!r.active)return r;
+  let last=r.lastRun||null;
+  for(let m=r.startMonth;m<=cur;m=monthAdd(m,1)){
+   if(last&&m<=last)continue;
+   const [y,mo]=m.split('-').map(Number),day=Math.min(r.day,new Date(y,mo,0).getDate());
+   const tx={id:transactions.reduce((mx,t)=>Math.max(mx,t.id),0)+1,date:m+'-'+String(day).padStart(2,'0'),name:r.name,category:r.category,type:r.type,amount:r.amount};
+   if(r.type==='expense'){tx.envelope=r.envelope||'monthly';if(tx.envelope==='wajib'&&r.wajibId)tx.wajibId=r.wajibId;}
+   transactions=[tx,...transactions];last=m;changed=true;
+  }
+  return last===r.lastRun?r:{...r,lastRun:last};
+ });
+ return changed;
+}
+function recurringCardHTML(){
+ const rows=(recurring||[]).length?(recurring||[]).map(r=>{
+  const next=r.active?(r.lastRun?monthAdd(r.lastRun,1):r.startMonth):null;
+  const info=r.active?('Berikutnya '+monthLabel(next)+' tgl '+r.day):'Jeda';
+  return `<li><span class="transaction-icon">↻</span><div><strong>${escapeHTML(r.name)}</strong><small>${escapeHTML(r.category)} · ${info} · Terakhir ${r.lastRun?monthLabel(r.lastRun):'belum pernah'}</small></div><div class="row-value"><strong class="${r.type==='income'?'positive':''}">${r.type==='income'?'+':'−'}${money(r.amount)}</strong><span><button class="text-button" data-rec-toggle="${r.id}">${r.active?'Jeda':'Aktifkan'}</button><button class="text-button" data-rec-edit="${r.id}">Edit</button><button class="text-button" data-rec-delete="${r.id}">Hapus</button></span></div></li>`;
+ }).join(''):'<p class="empty">Belum ada aturan berulang. Tambahkan gaji atau tagihan yang selalu muncul tiap bulan.</p>';
+ return `<section class="card section-space"><div class="section-title"><h2>Transaksi berulang</h2><button class="primary" data-rec-add>＋ Aturan</button></div><ul>${rows}</ul><p class="small muted">Transaksi dibuat otomatis tiap bulan sesuai tanggalnya. Hasilnya bisa diedit/dihapus seperti transaksi biasa.</p></section>`;
+}
 function monthLabel(m){const [y,mo]=m.split('-').map(Number);return new Intl.DateTimeFormat('id-ID',{month:'long',year:'numeric'}).format(new Date(y,mo-1,1));}
 function reportData(){const list=transactions.filter(t=>(t.date||'').slice(0,7)===reportMonth);const income=list.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);const expense=list.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);const byCat={};list.filter(t=>t.type==='expense').forEach(t=>{byCat[t.category]=(byCat[t.category]||0)+t.amount;});return {income,expense,net:income-expense,byCat};}
 function reportHTML(){
@@ -107,10 +133,11 @@ function reportHTML(){
  return heading('LAPORAN BULANAN','Ke mana uangmu pergi?','Ringkasan pemasukan, pengeluaran, dan anggaran per bulan.',`<input type="month" id="report-month" value="${reportMonth}" aria-label="Pilih bulan laporan">`)+`<section class="balance"><p>Arus kas bersih · ${monthLabel(reportMonth)}</p><h2>${net<0?'−':''}${money(Math.abs(net))}</h2><div class="flows"><div><span>↙ Pemasukan</span><strong>${money(income)}</strong></div><div><span>↗ Pengeluaran</span><strong>${money(expense)}</strong></div></div></section>${envelopeCardHTML(reportMonth)}<section class="card section-space"><div class="section-title"><h2>Anggaran bulan ini</h2><button class="primary" data-budget-add>＋ Anggaran</button></div>${budgetRows}</section><section class="card section-space"><h2>Pengeluaran per kategori</h2><ul>${catRows}</ul></section>`;
 }
 function render(){
+ materializeRecurring();
  document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('selected',b.dataset.tab===tab);if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
  const t=totals();
  if(tab==='home')view.innerHTML=heading('GAMBARAN KEUANGAN','Ruang untuk bertumbuh.','Kenali keuanganmu. Dekati tujuanmu.')+`<section class="balance"><div class="section-title"><p>Saldo kas tersedia</p><button class="text-button" data-opening>Atur saldo awal</button></div><h2>${money(t.balance)}</h2><p class="small">Saldo awal ${money(openingBalance)} + transaksi tercatat</p><div class="flows"><div><span>↙ Pemasukan</span><strong>${money(t.income)}</strong></div><div><span>↗ Pengeluaran</span><strong>${money(t.expense)}</strong></div></div></section><div class="quick-actions"><button class="primary" data-add="income">＋ Pemasukan</button><button class="secondary" data-add="expense">＋ Pengeluaran</button></div>${envelopeCardHTML(new Date().toISOString().slice(0,7))}<div class="section-title section-space"><h2>Tujuan yang sedang kamu bangun</h2><button class="text-button" data-go="goals">Lihat semua →</button></div><div class="grid">${goalCards()}</div><section class="card mentor-teaser"><span class="icon">✦</span><div><h2>Langkah kecil, arah yang jelas.</h2><p class="muted">Tinjau keuangan bersama mentor pribadimu.</p><button class="text-button" data-go="mentor">Buka mentor →</button></div></section><section class="card section-space"><div class="section-title"><h2>Aktivitas terbaru</h2><button class="text-button" data-go="transactions">Lihat semua</button></div><ul>${transactionRows([...transactions].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,3))}</ul></section>`;
- if(tab==='transactions')view.innerHTML=heading('CATATAN HARIAN','Setiap rupiah, tercatat.','Tambah, cari, dan koreksi transaksi demo.',`<button class="primary" data-add="expense">＋ Transaksi</button>`)+`<div class="filters"><input id="search" type="search" placeholder="Cari nama atau kategori" aria-label="Cari transaksi"><select id="filter" aria-label="Jenis transaksi"><option value="all">Semua jenis</option><option value="income">Pemasukan</option><option value="expense">Pengeluaran</option></select></div><section class="card"><ul id="transaction-list">${transactionRows(transactions)}</ul></section><button class="secondary section-space" id="export">Unduh transaksi CSV</button><p class="muted small">CSV dapat dibuka di Excel. Sinkronisasi Google Sheets belum aktif.</p>`;
+ if(tab==='transactions')view.innerHTML=heading('CATATAN HARIAN','Setiap rupiah, tercatat.','Tambah, cari, dan koreksi transaksi demo.',`<button class="primary" data-add="expense">＋ Transaksi</button>`)+`<div class="filters"><input id="search" type="search" placeholder="Cari nama atau kategori" aria-label="Cari transaksi"><select id="filter" aria-label="Jenis transaksi"><option value="all">Semua jenis</option><option value="income">Pemasukan</option><option value="expense">Pengeluaran</option></select></div><section class="card"><ul id="transaction-list">${transactionRows(transactions)}</ul></section>${recurringCardHTML()}<button class="secondary section-space" id="export">Unduh transaksi CSV</button><p class="muted small">CSV dapat dibuka di Excel. Sinkronisasi Google Sheets belum aktif.</p>`;
  if(tab==='goals')view.innerHTML=heading('TUJUAN FINANSIAL','Sedikit lagi, lebih dekat.','Pisahkan tujuan dari pengeluaran sehari-hari.',`<button class="primary" id="add-goal">＋ Tujuan</button>`)+`<div class="grid">${goalCards()}</div><aside class="demo">Saldo tujuan adalah catatan alokasi demo, bukan transfer kas. Memperbaruinya tidak mengubah saldo rekening.</aside>`;
  if(tab==='stocks'){
  const cost=stocks.reduce((s,a)=>s+a.lots*100*a.price+a.fee,0),value=stocks.reduce((s,a)=>s+a.lots*100*livePrice(a),0);
@@ -131,6 +158,25 @@ function input(label,name,value='',type='text',extra=''){return `<label class="f
 function editTransaction(id,type='expense',preset={}){const a=transactions.find(t=>t.id===id)||{date:new Date().toISOString().slice(0,10),name:'',category:'Lainnya',amount:'',type,envelope:'monthly',...preset};const envSel=`<label class="field">Amplop pengeluaran<select name="envelope"><option value="monthly" ${envOf(a)==='monthly'?'selected':''}>Bulanan</option><option value="wajib" ${envOf(a)==='wajib'?'selected':''}>Pengeluaran wajib</option><option value="invest" ${envOf(a)==='invest'?'selected':''}>Investasi</option></select></label>`;const wajibSel=`<label class="field">Pos wajib (khusus amplop Wajib)<select name="wajibId"><option value="">— Bukan pos tertentu —</option>${(envelopes.wajib||[]).map(w=>`<option value="${w.id}" ${a.wajibId===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select></label>`;modal(id?'Edit transaksi':'Catat transaksi',`<label class="field">Jenis<select name="type"><option value="expense" ${a.type==='expense'?'selected':''}>Pengeluaran</option><option value="income" ${a.type==='income'?'selected':''}>Pemasukan</option></select></label>`+input('Nama transaksi','name',a.name,'text','maxlength="100"')+input('Nominal (Rp)','amount',a.amount,'number','min="1" max="1000000000000" step="1"')+input('Kategori','category',a.category)+envSel+wajibSel+input('Tanggal','date',a.date,'date'),f=>{const data={id:id||Date.now(),name:f.get('name').trim(),category:f.get('category').trim(),date:f.get('date'),amount:Number(f.get('amount')),type:f.get('type')};if(data.type==='expense'){data.envelope=['wajib','invest','monthly'].includes(f.get('envelope'))?f.get('envelope'):'monthly';const wid=Number(f.get('wajibId'));if(data.envelope==='wajib'&&wid>0)data.wajibId=wid;}transactions=id?transactions.map(t=>t.id===id?data:t):[data,...transactions];});}
 function editStock(id){const a=stocks.find(s=>s.id===id)||{code:'',lots:'',price:'',fee:0,last:''};modal(id?'Edit posisi saham':'Tambah posisi saham',input('Kode saham','code',a.code,'text','pattern="[A-Za-z]{4}" maxlength="4"')+input('Jumlah lot','lots',a.lots,'number','min="1" step="1" max="1000000"')+input('Harga beli rata-rata per lembar (Rp)','price',a.price,'number','min="1" step="0.01"')+input('Total biaya beli (Rp)','fee',a.fee,'number','min="0" step="0.01"')+input('Harga terakhir manual (Rp)','last',a.last,'number','min="1" step="0.01"'),f=>{const data={id:id||Date.now(),code:f.get('code').toUpperCase(),lots:+f.get('lots'),price:+f.get('price'),fee:+f.get('fee'),last:+f.get('last')};stocks=id?stocks.map(s=>s.id===id?data:s):[...stocks,data];liveStatus='idle';});}
 function editBudget(key){const cats=[...new Set(transactions.map(t=>t.category).filter(Boolean))];const datalist=`<datalist id="budget-categories">${cats.map(c=>`<option value="${escapeHTML(c)}">`).join('')}</datalist>`;const fields=key?`<p class="muted">Kategori: <strong>${escapeHTML(key)}</strong></p>`+input('Batas bulanan (Rp)','limit',budgets[key],'number','min="1" max="1000000000000" step="1"')+`<input type="hidden" name="category" value="${escapeHTML(key)}">`:`<label class="field">Kategori<input name="category" value="" type="text" list="budget-categories" maxlength="60" placeholder="mis. Makan siang" autocomplete="off" required></label>`+input('Batas bulanan (Rp)','limit','','number','min="1" max="1000000000000" step="1"')+datalist;modal(key?'Edit anggaran':'Anggaran baru',fields,f=>{const cat=(f.get('category')||'').trim();if(!cat)return;budgets={...budgets,[cat]:Math.max(1,Number(f.get('limit'))||0)};});}
+function editRecurring(id){
+ const a=(recurring||[]).find(r=>r.id===id)||{name:'',category:'Lainnya',type:'expense',amount:'',day:1,envelope:'monthly',wajibId:'',startMonth:new Date().toISOString().slice(0,7)};
+ const wajibOpts=`<label class="field">Pos wajib (amplop Wajib)<select name="wajibId"><option value="">— Bukan pos tertentu —</option>${(envelopes.wajib||[]).map(w=>`<option value="${w.id}" ${a.wajibId===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select></label>`;
+ modal(id?'Edit aturan berulang':'Aturan berulang baru',
+  `<label class="field">Jenis<select name="type"><option value="expense" ${a.type==='expense'?'selected':''}>Pengeluaran</option><option value="income" ${a.type==='income'?'selected':''}>Pemasukan</option></select></label>`
+  +input('Nama','name',a.name,'text','maxlength="100"')
+  +input('Kategori','category',a.category,'text','maxlength="60"')
+  +input('Nominal (Rp)','amount',a.amount,'number','min="1" max="1000000000000" step="1"')
+  +input('Tanggal tiap bulan','day',a.day,'number','min="1" max="28" step="1"')
+  +`<label class="field">Amplop pengeluaran<select name="envelope"><option value="monthly" ${(a.envelope||'monthly')==='monthly'?'selected':''}>Bulanan</option><option value="wajib" ${a.envelope==='wajib'?'selected':''}>Pengeluaran wajib</option><option value="invest" ${a.envelope==='invest'?'selected':''}>Investasi</option></select></label>`
+  +wajibOpts
+  +(id?'':`<label class="field">Mulai bulan<input name="startMonth" type="month" value="${a.startMonth}" required></label>`),
+  f=>{
+   const base={name:f.get('name').trim(),category:f.get('category').trim()||'Lainnya',type:f.get('type'),amount:Math.max(1,Number(f.get('amount'))||0),day:Math.min(28,Math.max(1,Number(f.get('day'))||1))};
+   if(base.type==='expense'){base.envelope=['wajib','invest','monthly'].includes(f.get('envelope'))?f.get('envelope'):'monthly';const wid=Number(f.get('wajibId'));if(base.envelope==='wajib'&&wid>0)base.wajibId=wid;else delete base.wajibId;}
+   if(!base.name)return;
+   recurring=id?(recurring||[]).map(r=>r.id===id?{...r,...base}:r):[...(recurring||[]),{id:Date.now(),...base,startMonth:f.get('startMonth')||new Date().toISOString().slice(0,7),lastRun:null,active:true}];
+  });
+}
 function editWajib(id){const a=(envelopes.wajib||[]).find(w=>w.id===id)||{name:'',amount:''};modal(id?'Edit pengeluaran wajib':'Tambah pengeluaran wajib',input('Nama pengeluaran','name',a.name,'text','maxlength="60"')+input('Nominal tetap (Rp)','amount',a.amount,'number','min="1" max="1000000000000" step="1"'),f=>{const name=f.get('name').trim(),amount=Math.max(1,Number(f.get('amount'))||0);if(!name)return;envelopes.wajib=id?(envelopes.wajib||[]).map(w=>w.id===id?{...w,name,amount}:w):[...(envelopes.wajib||[]),{id:Date.now(),name,amount}];});}
 function editInvestAmount(){modal('Investasi tetap bulanan',input('Nominal investasi tetap (Rp)','amount',envelopes.investAmount||0,'number','min="0" max="1000000000000" step="1"'),f=>{envelopes={...envelopes,investAmount:Math.max(0,Number(f.get('amount'))||0)};});}
 function allocateSalary(){
@@ -146,7 +192,8 @@ function allocateSalary(){
   const monthly=salary-wajibTotal-investAmt;
   allocations=[...allocations,{id:Date.now(),month,salary,wajib:wajibTotal,invest:investAmt,monthly}];
   const today=new Date().toISOString().slice(0,10);
-  transactions=[{id:Date.now()+1,date:month===today.slice(0,7)?today:month+'-01',name:'Gaji bulanan',category:'Gaji',type:'income',amount:salary},...transactions];
+  const dupSalary=transactions.some(t=>t.type==='income'&&t.category==='Gaji'&&(t.date||'').slice(0,7)===month&&t.amount===salary);
+  if(!dupSalary)transactions=[{id:Date.now()+1,date:month===today.slice(0,7)?today:month+'-01',name:'Gaji bulanan',category:'Gaji',type:'income',amount:salary},...transactions];
  });
 }
 function transferToInvest(){
@@ -178,6 +225,10 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.dataset.wajibEdit)editWajib(+b.dataset.wajibEdit);
  if(b.dataset.wajibDelete){const w=(envelopes.wajib||[]).find(x=>x.id===+b.dataset.wajibDelete);if(confirm('Hapus pengeluaran wajib '+(w?w.name:'')+' dari daftar?')){envelopes={...envelopes,wajib:(envelopes.wajib||[]).filter(x=>x.id!==+b.dataset.wajibDelete)};render();}}
  if(b.hasAttribute('data-invest-edit'))editInvestAmount();
+ if(b.hasAttribute('data-rec-add'))editRecurring(null);
+ if(b.dataset.recEdit)editRecurring(+b.dataset.recEdit);
+ if(b.dataset.recToggle){recurring=(recurring||[]).map(r=>r.id===+b.dataset.recToggle?{...r,active:!r.active}:r);render();}
+ if(b.dataset.recDelete){const r=(recurring||[]).find(x=>x.id===+b.dataset.recDelete);if(confirm('Hapus aturan berulang '+(r?r.name:'')+'? Transaksi yang sudah dibuat tidak ikut terhapus.')){recurring=(recurring||[]).filter(x=>x.id!==+b.dataset.recDelete);render();}}
  if(b.hasAttribute('data-budget-add'))editBudget(null);
  if(b.dataset.budgetEdit)editBudget(b.dataset.budgetEdit);
  if(b.dataset.budgetDelete){if(confirm('Hapus anggaran kategori ini?')){const next={...budgets};delete next[b.dataset.budgetDelete];budgets=next;render();}}
