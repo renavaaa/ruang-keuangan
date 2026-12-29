@@ -11,10 +11,10 @@
   const status = panel.querySelector('#sync-status');
   const connect = panel.querySelector('#google-connect');
 
-  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance,budgets});
+  const serial = () => JSON.stringify({version:1,transactions,goals,stocks,openingBalance,budgets,envelopes,allocations,transfers});
   const initialSerial = serial();
   // Normalizes older snapshots (no openingBalance/budgets) so comparisons stay stable.
-  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0,budgets:d.budgets??{}}); } catch { return raw; } };
+  const norm = raw => { try { const d=JSON.parse(raw); return JSON.stringify({version:1,transactions:d.transactions,goals:d.goals,stocks:d.stocks,openingBalance:d.openingBalance??0,budgets:d.budgets??{},envelopes:d.envelopes??{wajib:[],investAmount:0},allocations:d.allocations??[],transfers:d.transfers??[]}); } catch { return raw; } };
   function refreshUnsaved(){if(typeof window.refreshUnsavedBar==='function')window.refreshUnsavedBar();}
 
   function setStatus(message){status.textContent=message;const el=document.querySelector('#conn-status');if(el)el.textContent=message;}
@@ -35,9 +35,13 @@
     if(!d.transactions.every(t=>number(t.id)&&number(t.amount)&&typeof t.name==='string'&&typeof t.category==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.date)&&['income','expense'].includes(t.type)) || !d.goals.every(g=>number(g.id)&&typeof g.name==='string'&&number(g.target)&&g.target>0&&number(g.saved)) || !d.stocks.every(s=>number(s.id)&&/^[A-Z]{4}$/.test(s.code)&&number(s.lots)&&s.lots>0&&number(s.price)&&number(s.last)&&number(s.fee)))throw new Error('Isi data tidak valid. Data lokal tidak diubah.');
     if(d.openingBalance!==undefined && !number(d.openingBalance))throw new Error('Saldo awal tidak valid. Data lokal tidak diubah.');
     if(d.budgets!==undefined && (typeof d.budgets!=='object'||d.budgets===null||Array.isArray(d.budgets)||!Object.entries(d.budgets).every(([k,v])=>k.trim()&&typeof v==='number'&&Number.isFinite(v)&&v>=0)))throw new Error('Anggaran tidak valid. Data lokal tidak diubah.');
+    if(!d.transactions.every(t=>t.envelope===undefined||['monthly','wajib','invest'].includes(t.envelope)))throw new Error('Label amplop transaksi tidak valid. Data lokal tidak diubah.');
+    if(d.envelopes!==undefined){const e=d.envelopes;if(!e||typeof e!=='object'||Array.isArray(e)||!Array.isArray(e.wajib)||!number(e.investAmount)||!e.wajib.every(w=>number(w.id)&&typeof w.name==='string'&&w.name.trim()&&number(w.amount)))throw new Error('Daftar amplop tidak valid. Data lokal tidak diubah.');}
+    if(d.allocations!==undefined && (!Array.isArray(d.allocations)||!d.allocations.every(a=>number(a.id)&&/^\d{4}-\d{2}$/.test(a.month||'')&&number(a.salary)&&number(a.wajib)&&number(a.invest)&&number(a.monthly))))throw new Error('Pembagian gaji tidak valid. Data lokal tidak diubah.');
+    if(d.transfers!==undefined && (!Array.isArray(d.transfers)||!d.transfers.every(t=>number(t.id)&&/^\d{4}-\d{2}-\d{2}$/.test(t.date||'')&&number(t.amount)&&typeof t.note==='string')))throw new Error('Pindahan amplop tidak valid. Data lokal tidak diubah.');
     return d;
   }
-  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};baseline=serial();render();refreshUnsaved();}
+  function apply(raw){const d=validate(raw);transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};envelopes=d.envelopes??{wajib:[],investAmount:0};allocations=d.allocations??[];transfers=d.transfers??[];baseline=serial();render();refreshUnsaved();}
   async function write(raw){
     // A compact initial snapshot; cap below the Sheets per-cell character limit.
     if(raw.length>1000000)throw new Error('Batas penyimpanan tercapai. Ekspor data sebelum menambah transaksi.');
@@ -109,7 +113,7 @@
   async function saveAction(){
     setStatus('Memeriksa perubahan di cloud…');
     const remote=await read();
-    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{}});
+    const empty=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{},envelopes:{wajib:[],investAmount:0},allocations:[],transfers:[]});
     if(norm(remote)!==baseline && !(remote===''&&baseline===empty))throw new Error('Data cloud telah berubah di perangkat lain. Salin perubahan lokal yang diperlukan, lalu gunakan Muat ulang. Tidak ada data ditimpa.');
     const snapshot=serial();
     await write(snapshot);
@@ -168,7 +172,7 @@
     setStatus('Memuat spreadsheet untuk '+email+'…');
     file=await findFile();
     let raw=await read();
-    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{}});
+    if(!raw)raw=JSON.stringify({version:1,transactions:[],goals:[],stocks:[],openingBalance:0,budgets:{},envelopes:{wajib:[],investAmount:0},allocations:[],transfers:[]});
     apply(raw);markConnected();
     setStatus('Terhubung sebagai '+email+'. Data berhasil dimuat.');
   }
@@ -178,7 +182,7 @@
 
   // Full JSON backup made and restored on the device; never uploaded by itself.
   function downloadBackup(){
-    const payload={app:'ruang',version:1,exportedAt:new Date().toISOString(),transactions,goals,stocks,openingBalance,budgets};
+    const payload={app:'ruang',version:1,exportedAt:new Date().toISOString(),transactions,goals,stocks,openingBalance,budgets,envelopes,allocations,transfers};
     const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='ruang-cadangan-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
@@ -189,7 +193,7 @@
     let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('File bukan JSON yang valid.');}
     if(parsed&&typeof parsed==='object'&&parsed.app!==undefined&&parsed.app!=='ruang')throw new Error('File bukan cadangan Ruang.');
     const d=validate(raw);
-    transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};liveStatus='idle';
+    transactions=d.transactions;goals=d.goals;stocks=d.stocks;openingBalance=d.openingBalance??0;budgets=d.budgets??{};envelopes=d.envelopes??{wajib:[],investAmount:0};allocations=d.allocations??[];transfers=d.transfers??[];liveStatus='idle';
     render();refreshUnsaved();
   }
   window.ruangBackup={download:downloadBackup,restore:restoreBackup};
