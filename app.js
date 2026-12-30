@@ -204,7 +204,43 @@ function refreshUnsavedBar(){const bar=document.querySelector('#unsaved-bar');if
 window.refreshUnsavedBar=refreshUnsavedBar;
 function modal(title,fields,submit){document.querySelector('#dialog-content').innerHTML=`<div class="section-title"><h2>${title}</h2><button class="close" aria-label="Tutup">×</button></div><form>${fields}<div class="form-actions"><button type="button" class="secondary close">Batal</button><button class="primary">Simpan</button></div></form>`;dialog.showModal();dialog.querySelectorAll('.close').forEach(b=>b.onclick=()=>dialog.close());dialog.querySelector('form').onsubmit=e=>{e.preventDefault();submit(new FormData(e.target));dialog.close();render();notify('Perubahan disimpan.');};}
 function input(label,name,value='',type='text',extra=''){return `<label class="field">${label}<input name="${name}" value="${escapeHTML(value)}" type="${type}" required ${extra}></label>`;}
-function editTransaction(id,type='expense',preset={}){const a=transactions.find(t=>t.id===id)||{date:new Date().toISOString().slice(0,10),name:'',category:'Lainnya',amount:'',type,envelope:'monthly',...preset};const envSel=`<label class="field">Amplop pengeluaran<select name="envelope"><option value="monthly" ${envOf(a)==='monthly'?'selected':''}>Bulanan</option><option value="wajib" ${envOf(a)==='wajib'?'selected':''}>Pengeluaran wajib</option><option value="invest" ${envOf(a)==='invest'?'selected':''}>Investasi</option></select></label>`;const wajibSel=`<label class="field">Pos wajib (khusus amplop Wajib)<select name="wajibId"><option value="">— Bukan pos tertentu —</option>${(envelopes.wajib||[]).map(w=>`<option value="${w.id}" ${a.wajibId===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select></label>`;modal(id?'Edit transaksi':'Catat transaksi',`<label class="field">Jenis<select name="type"><option value="expense" ${a.type==='expense'?'selected':''}>Pengeluaran</option><option value="income" ${a.type==='income'?'selected':''}>Pemasukan</option></select></label>`+input('Nama transaksi','name',a.name,'text','maxlength="100"')+input('Nominal (Rp)','amount',a.amount,'number','min="1" max="1000000000000" step="1"')+input('Kategori','category',a.category)+envSel+wajibSel+input('Tanggal','date',a.date,'date'),f=>{const data={id:id||Date.now(),name:f.get('name').trim(),category:f.get('category').trim(),date:f.get('date'),amount:Number(f.get('amount')),type:f.get('type')};if(data.type==='expense'){data.envelope=['wajib','invest','monthly'].includes(f.get('envelope'))?f.get('envelope'):'monthly';const wid=Number(f.get('wajibId'));if(data.envelope==='wajib'&&wid>0)data.wajibId=wid;}transactions=id?transactions.map(t=>t.id===id?data:t):[data,...transactions];});}
+function parseIDRNumber(s){const v=parseFloat(String(s).replace(/\./g,'').replace(/,/g,'.'));return Number.isFinite(v)?Math.round(v):0;}
+function guessCategory(text){
+ const t=text.toLowerCase();
+ const map=[[/kopi|ngopi|cafe|kafe|starbucks|chatime|mixue|es teh/,'Makan & minum'],[/gofood|grabfood|shopeefood|food|restaurant|warung|warteg|rm |padang|sate|bakso|mie |nasi/,'Makan'],[/indomaret|alfamart|supermarket|minimarket|hypermart|transmart|toko/,'Belanja'],[/pertamina|spbu|bensin|shell/,'Transportasi'],[/ojek|gojek|grab|taksi|taxi|tol|parkir|kereta|krl|bus/,'Transportasi'],[/pln|listrik|token/,'Rumah tangga'],[/pulsa|kuota|xl|telkomsel|indosat/,'Pulsa & internet'],[/apotek|kimia farma|klinik|rumah sakit|sehat/,'Kesehatan']];
+ for(const [re,cat] of map)if(re.test(t))return cat;
+ return 'Lainnya';
+}
+function parsePaymentText(rawText){
+ const text=String(rawText||'');
+ let amount=0;
+ const rpNear=text.match(/(?:total|bayar|pembayaran|berhasil|sebesar|nominal|tunai)[^\d]{0,25}Rp\s*([0-9][0-9.,]*)/i)||text.match(/Rp\s*([0-9][0-9.,]*)/i);
+ if(rpNear)amount=parseIDRNumber(rpNear[1]);
+ if(!amount){
+  const toks=text.match(/[0-9]{1,3}(?:\.[0-9]{3})+(?:,\d{2})?/g)||[];
+  const vals=toks.map(parseIDRNumber).filter(v=>v>=1000);
+  if(vals.length)amount=Math.max(...vals);
+ }
+ let name='';
+ const toMatch=text.replace(/\s+/g,' ').match(/(?:kepada|ke|pada|merchant|tujuan)(?:\s+di)?\s*[:\-]?\s*([A-Za-z0-9&.'\-][A-Za-z0-9&.'\- ]{1,38})/i);
+ if(toMatch)name=toMatch[1].trim().replace(/[.,;]+$/,'');
+ if(!name){
+  const lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
+  const skip=/rp|berhasil|sukses|pembayaran|transaksi|total|tanggal|berhasil|qris|bukti|struk/i;
+  const cand=lines.find(l=>!skip.test(l)&&/[A-Za-z]{2,}/.test(l));
+  if(cand)name=cand.replace(/^(pembayaran|bayar|transaksi)\s+(ke|di)?\s*/i,'').trim().slice(0,60);
+ }
+ let date='';
+ const months={januari:1,februari:2,maret:3,april:4,mei:5,juni:6,juli:7,agustus:8,september:9,oktober:10,november:11,desember:12};
+ const mID=text.match(/(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)\s+(\d{4})/i);
+ const mNum=text.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/)||text.match(/(\d{4})-(\d{2})-(\d{2})/);
+ if(mID){const y=mID[3],mo=String(months[mID[2].toLowerCase()]).padStart(2,'0'),d=mID[1].padStart(2,'0');date=y+'-'+mo+'-'+d;}
+ else if(mNum&&mNum[1].length===4){date=mNum[0].replace(/\//g,'-');}
+ else if(mNum){date=mNum[3]+'-'+mNum[2].padStart(2,'0')+'-'+mNum[1].padStart(2,'0');}
+ name=name.replace(/\s*\d{1,2}\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)\s+\d{4}.*$/i,'').replace(/\s+tanggal.*$/i,'').replace(/\.\s+.*$/,'').trim().slice(0,60);
+ return {amount,name:name||'Pembayaran',category:guessCategory(text+' '+name),date};
+}
+function editTransaction(id,type='expense',preset={}){const a=transactions.find(t=>t.id===id)||{date:new Date().toISOString().slice(0,10),name:'',category:'Lainnya',amount:'',type,envelope:'monthly',...preset};const envSel=`<label class="field">Amplop pengeluaran<select name="envelope"><option value="monthly" ${envOf(a)==='monthly'?'selected':''}>Bulanan</option><option value="wajib" ${envOf(a)==='wajib'?'selected':''}>Pengeluaran wajib</option><option value="invest" ${envOf(a)==='invest'?'selected':''}>Investasi</option></select></label>`;const wajibSel=`<label class="field">Pos wajib (khusus amplop Wajib)<select name="wajibId"><option value="">— Bukan pos tertentu —</option>${(envelopes.wajib||[]).map(w=>`<option value="${w.id}" ${a.wajibId===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select></label>`;const pasteSel=`<label class="field">Tempel teks bukti bayar (opsional)<input id="paste-pay" placeholder="Tempel teks dari aplikasi bank/e-wallet…" autocomplete="off"></label><button type="button" class="secondary full" id="parse-pay">Baca teks</button>`;modal(id?'Edit transaksi':'Catat transaksi',pasteSel+`<label class="field">Jenis<select name="type"><option value="expense" ${a.type==='expense'?'selected':''}>Pengeluaran</option><option value="income" ${a.type==='income'?'selected':''}>Pemasukan</option></select></label>`+input('Nama transaksi','name',a.name,'text','maxlength="100"')+input('Nominal (Rp)','amount',a.amount,'number','min="1" max="1000000000000" step="1"')+input('Kategori','category',a.category)+envSel+wajibSel+input('Tanggal','date',a.date,'date'),f=>{const data={id:id||Date.now(),name:f.get('name').trim(),category:f.get('category').trim(),date:f.get('date'),amount:Number(f.get('amount')),type:f.get('type')};if(data.type==='expense'){data.envelope=['wajib','invest','monthly'].includes(f.get('envelope'))?f.get('envelope'):'monthly';const wid=Number(f.get('wajibId'));if(data.envelope==='wajib'&&wid>0)data.wajibId=wid;}transactions=id?transactions.map(t=>t.id===id?data:t):[data,...transactions];});}
 function sellCalc(pos,lotsSold,price,feeSell){
  const proceeds=lotsSold*100*price-feeSell;
  const cost=Math.round((pos.lots*100*pos.price+pos.fee)/pos.lots*lotsSold);
@@ -329,6 +365,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.id==='connection'){if(window.ruangConnectionDialog){window.ruangConnectionDialog();return;}modal('Status integrasi',`<p><strong>Google Sheets:</strong> belum terhubung.</p><p class="muted">Diperlukan Google OAuth Client ID, domain aplikasi yang diizinkan, serta Google Sheets API.</p><p><strong>Mentor AI:</strong> simulasi lokal.</p><p class="muted">Layanan AI memerlukan backend dan kunci API server. Preview ini tidak meminta password atau menyimpan data keuangan ke perangkat.</p>`,()=>{});dialog.querySelector('.form-actions .primary').remove();}
  if(b.hasAttribute('data-clear-chat')){if(confirm('Bersihkan semua riwayat chat mentor?')){chat=[];render();notify('Riwayat chat dibersihkan.');}return;}
  if(b.dataset.prompt){sendMentor(b.textContent.trim());return;}
+ if(b.id==='parse-pay'){
+  const inp=document.querySelector('#paste-pay'),form=inp?inp.closest('form'):null;if(!inp||!form)return;
+  const p=parsePaymentText(inp.value);
+  if(!p.amount){notify('Nominal tidak terbaca. Tempel teks bukti bayar yang berisi nominal.');return;}
+  const set=(n,v)=>{const el=form.querySelector('[name="'+n+'"]');if(el&&v!==undefined&&v!=='')el.value=v;};
+  set('type','expense');set('name',p.name);set('amount',p.amount);set('category',p.category);if(p.date)set('date',p.date);
+  notify('Terbaca: '+p.name+' '+money(p.amount));return;
+ }
  if(b.id==='report-export'){
   const {income,expense,net,byCat}=reportData(),bo=borosStats(reportMonth),sisa=monthlyThrough(reportMonth);
   const cell=s=>'"'+String(s).replace(/^[=+@\-]/,"'$&").replace(/"/g,'""')+'"';
