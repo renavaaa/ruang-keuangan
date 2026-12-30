@@ -86,6 +86,22 @@ function borosStats(month){
  const label=pct===null?'—':pct<50?'Hemat':pct<=80?'Normal':'Boros';
  return {alloc,carry,denom,spent,pct,label};
 }
+function monthlyThrough(month){
+ const upto=(s)=>(s||'')<=month;
+ return allocations.filter(a=>upto(a.month)).reduce((s,a)=>s+a.monthly,0)
+  -transfers.filter(t=>upto((t.date||'').slice(0,7))).reduce((s,t)=>s+t.amount,0)
+  -transactions.filter(t=>t.type==='expense'&&envOf(t)==='monthly'&&upto((t.date||'').slice(0,7))).reduce((s,t)=>s+t.amount,0);
+}
+function trendData(endMonth){
+ const months=[];let m=endMonth;
+ for(let i=0;i<6;i++){months.unshift(m);m=monthAdd(m,-1);}
+ const rows=months.map(mo=>{
+  const list=transactions.filter(t=>(t.date||'').slice(0,7)===mo);
+  return {month:mo,income:list.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0),expense:list.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0),boros:borosStats(mo)};
+ });
+ const max=Math.max(1,...rows.map(r=>Math.max(r.income,r.expense)));
+ return {rows,max};
+}
 function pctText(part,total){return total>0?Math.round(part/total*100)+'%':'—';}
 function envelopeCardHTML(month){
  const b=envelopeBalances(),w=envelopes.wajib||[],last=[...allocations].sort((a,b)=>a.month.localeCompare(b.month)).pop();
@@ -124,13 +140,31 @@ function recurringCardHTML(){
 }
 function monthLabel(m){const [y,mo]=m.split('-').map(Number);return new Intl.DateTimeFormat('id-ID',{month:'long',year:'numeric'}).format(new Date(y,mo-1,1));}
 function reportData(){const list=transactions.filter(t=>(t.date||'').slice(0,7)===reportMonth);const income=list.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);const expense=list.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);const byCat={};list.filter(t=>t.type==='expense').forEach(t=>{byCat[t.category]=(byCat[t.category]||0)+t.amount;});return {income,expense,net:income-expense,byCat};}
+function trendHTML(){
+ const {rows,max}=trendData(reportMonth);
+ const cols=rows.map(r=>{
+  const hi=max?Math.max(2,Math.round(r.income/max*100)):0,he=max?Math.max(2,Math.round(r.expense/max*100)):0;
+  const bl=r.month===reportMonth?' class="trend-current"':'';
+  return `<div class="trend-col"${bl}><div class="trend-bars"><span class="trend-bar inc" style="height:${hi}%" title="Pemasukan ${monthLabel(r.month)}: ${money(r.income)}"></span><span class="trend-bar exp" style="height:${he}%" title="Pengeluaran ${monthLabel(r.month)}: ${money(r.expense)}"></span></div><strong>${new Intl.DateTimeFormat('id-ID',{month:'short'}).format(new Date(+r.month.slice(0,4),+r.month.slice(5,7)-1,1))} ${r.month.slice(2,4)}</strong><small class="muted">${r.income?'+'+money(r.income):'—'}</small><small class="muted">${r.expense?'−'+money(r.expense):'—'}</small><small>${r.boros.pct===null?'Boros —':'Boros '+Math.round(r.boros.pct)+'%'}</small></div>`;
+ }).join('');
+ return `<section class="card section-space"><div class="section-title"><h2>Tren 6 bulan</h2><span class="small muted"><span class="legend inc"></span> Pemasukan <span class="legend exp"></span> Pengeluaran</span></div><div class="trend-chart">${cols}</div></section>`;
+}
+function tutupBulanHTML(){
+ const m=reportMonth,b=borosStats(m),sisa=monthlyThrough(m);
+ const borosTxt=b.pct===null?'—':Math.round(b.pct)+'% · '+b.label;
+ const saran=sisa>0?`<p>Sisa Bulanan <strong>${money(sisa)}</strong> bergulir ke bulan depan — atau pindahkan sebagian ke investasi.</p><button class="secondary full" data-transfer-add>Pindahkan ke investasi</button>`
+  :sisa===0?'<p>Tidak ada sisa Bulanan di akhir bulan ini.</p>'
+  :`<p class="over-text">Bulanan minus ${money(-sisa)} di akhir bulan ini.</p>`;
+ const allocInfo=b.alloc?`<div class="env-grid"><div><span>Gaji</span><strong>${money(b.alloc.salary)}</strong><small>Wajib ${pctText(b.alloc.wajib,b.alloc.salary)} · Investasi ${pctText(b.alloc.invest,b.alloc.salary)} · Bulanan ${pctText(b.alloc.monthly,b.alloc.salary)}</small></div><div><span>Jatah Bulanan</span><strong>${money(b.alloc.monthly)}</strong></div><div><span>Terpakai</span><strong>${money(b.spent)}</strong></div></div>`:'<p class="empty">Gaji bulan ini belum dibagikan.</p><button class="secondary full" data-alloc-add>Bagikan gaji '+monthLabel(m)+'</button>';
+ return `<section class="card section-space"><div class="section-title"><h2>Tutup bulan · ${monthLabel(m)}</h2><span class="pill-neutral">${borosTxt}</span></div>${allocInfo}<div class="env-grid"><div><span>% Boros</span><strong>${b.pct===null?'—':Math.round(b.pct)+'%'}</strong><small>${money(b.spent)} dari ${money(b.denom)}</small></div><div><span>Sisa bergulir</span><strong>${money(Math.max(0,sisa))}</strong><small>ke bulan berikutnya</small></div><div><span>Status</span><strong>${b.label}</strong></div></div>${saran}</section>`;
+}
 function reportHTML(){
  const {income,expense,net,byCat}=reportData();
  const keys=Object.keys(budgets).sort((a,b)=>a.localeCompare(b,'id'));
  const budgetRows=keys.length?keys.map(cat=>{const limit=budgets[cat],used=byCat[cat]||0,over=used>limit;return `<div class="budget-row"><div class="split"><strong>${escapeHTML(cat)}</strong><span>${money(used)} / ${money(limit)}</span></div><progress class="${over?'over':''}" value="${Math.min(used,limit)}" max="${limit}" aria-label="Anggaran ${escapeHTML(cat)}"></progress><div class="split"><span class="small ${over?'over-text':'muted'}">${over?'Lebih '+money(used-limit):'Sisa '+money(limit-used)}</span><span><button class="text-button" data-budget-edit="${escapeHTML(cat)}">Edit</button><button class="text-button" data-budget-delete="${escapeHTML(cat)}">Hapus</button></span></div></div>`;}).join(''):'<p class="empty">Belum ada anggaran. Tambahkan batas pengeluaran per kategori.</p>';
  const cats=Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
  const catRows=cats.length?cats.map(([cat,amt])=>`<li><span class="transaction-icon">↗</span><div><strong>${escapeHTML(cat)}</strong><small>${expense?Math.round(amt/expense*100):0}% dari pengeluaran</small></div><strong>${money(amt)}</strong></li>`).join(''):'<p class="empty">Belum ada pengeluaran di bulan ini.</p>';
- return heading('LAPORAN BULANAN','Ke mana uangmu pergi?','Ringkasan pemasukan, pengeluaran, dan anggaran per bulan.',`<input type="month" id="report-month" value="${reportMonth}" aria-label="Pilih bulan laporan">`)+`<section class="balance"><p>Arus kas bersih · ${monthLabel(reportMonth)}</p><h2>${net<0?'−':''}${money(Math.abs(net))}</h2><div class="flows"><div><span>↙ Pemasukan</span><strong>${money(income)}</strong></div><div><span>↗ Pengeluaran</span><strong>${money(expense)}</strong></div></div></section>${envelopeCardHTML(reportMonth)}<section class="card section-space"><div class="section-title"><h2>Anggaran bulan ini</h2><button class="primary" data-budget-add>＋ Anggaran</button></div>${budgetRows}</section><section class="card section-space"><h2>Pengeluaran per kategori</h2><ul>${catRows}</ul></section>`;
+ return heading('LAPORAN BULANAN','Ke mana uangmu pergi?','Ringkasan pemasukan, pengeluaran, dan anggaran per bulan.',`<input type="month" id="report-month" value="${reportMonth}" aria-label="Pilih bulan laporan">`)+`<section class="balance"><p>Arus kas bersih · ${monthLabel(reportMonth)}</p><h2>${net<0?'−':''}${money(Math.abs(net))}</h2><div class="flows"><div><span>↙ Pemasukan</span><strong>${money(income)}</strong></div><div><span>↗ Pengeluaran</span><strong>${money(expense)}</strong></div></div></section>${envelopeCardHTML(reportMonth)}${trendHTML()}${tutupBulanHTML()}<section class="card section-space"><div class="section-title"><h2>Anggaran bulan ini</h2><button class="primary" data-budget-add>＋ Anggaran</button></div>${budgetRows}</section><section class="card section-space"><h2>Pengeluaran per kategori</h2><ul>${catRows}</ul></section>`;
 }
 function render(){
  materializeRecurring();
